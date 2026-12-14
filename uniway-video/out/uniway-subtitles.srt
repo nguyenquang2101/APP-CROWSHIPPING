@@ -1,0 +1,118 @@
+1
+00:00:00,167 --> 00:00:03,900
+Ở Hà Nội, một cuộc gọi nhỡ có thể
+khiến kiện hàng phải đi thêm một vòng.
+
+2
+00:00:04,600 --> 00:00:08,767
+Cùng lúc ấy, hàng chục nghìn
+sinh viên đi học bằng tàu điện và xe buýt mỗi ngày.
+
+3
+00:00:09,467 --> 00:00:11,800
+UniWay kết nối hai hành trình ấy.
+
+4
+00:00:12,167 --> 00:00:16,033
+Hiệu sách gửi một kiện hàng nhỏ vào tủ thông minh,
+hoặc gửi tại quầy ký gửi.
+
+5
+00:00:16,167 --> 00:00:19,367
+Sinh viên mang kiện hàng theo tuyến đi học.
+Khách chủ động chọn giờ nhận.
+
+6
+00:00:19,500 --> 00:00:23,100
+Ở trung tâm, UniWay dùng Gemini để hỗ trợ ghép tuyến,
+
+7
+00:00:23,233 --> 00:00:25,800
+theo dõi tình trạng tủ và ghi nhận từng khoản tiền.
+
+8
+00:00:26,167 --> 00:00:30,567
+Hãy theo chân một cuốn giáo trình,
+từ hiệu sách ở Cầu Diễn đến tay bạn đọc ở Cầu Giấy.
+
+9
+00:00:30,733 --> 00:00:35,100
+Từ tin nhắn của khách, Gemini điền đơn,
+kiểm tra cân nặng và gợi ý tủ gần nhất.
+
+10
+00:00:35,267 --> 00:00:39,800
+Cửa hàng dán tem niêm phong, chụp ảnh đầu tiên,
+rồi quét mã gửi sách vào tủ ở ga đi.
+
+11
+00:00:40,167 --> 00:00:44,867
+Đúng tuyến đi học của Linh! Một ký sách,
+hai mươi nghìn đồng tiền công, không phải ứng tiền.
+
+12
+00:00:44,933 --> 00:00:47,700
+Linh nhận đơn, tìm tủ theo ảnh rồi quét mã lấy sách.
+
+13
+00:00:47,767 --> 00:00:52,067
+Cô chụp ảnh thứ hai để kiểm tra niêm phong.
+Nếu hộp hỏng, cô được từ chối miễn phí.
+
+14
+00:00:52,133 --> 00:00:57,800
+Mỗi khi tàu vào bán kính 150 mét quanh ga, hành trình
+tự cập nhật cho cửa hàng, khách và điều phối viên.
+
+15
+00:00:58,167 --> 00:01:01,200
+Ở Cầu Giấy, Linh gửi sách vào tủ và chụp ảnh thứ ba.
+
+16
+00:01:01,567 --> 00:01:06,033
+Định vị tự tắt để bảo vệ riêng tư.
+Hệ thống ghi nhận tiền công và phí cho đối tác.
+
+17
+00:01:06,433 --> 00:01:09,867
+Khách nhận mã sáu số, có thể tự lấy hàng hoặc nhờ người lấy hộ.
+
+18
+00:01:10,233 --> 00:01:13,800
+Bức ảnh thứ tư xác nhận cuốn sách đã
+đến tay người nhận, còn nguyên vẹn.
+
+19
+00:01:14,167 --> 00:01:16,100
+Mỗi kiện đều được sàng lọc trước khi gửi.
+
+20
+00:01:16,400 --> 00:01:19,633
+Bốn ảnh và lịch sử mở tủ giúp đối chiếu từng lần bàn giao.
+
+21
+00:01:19,967 --> 00:01:22,400
+Khi có sự cố, bảo hiểm hỗ trợ bồi thường.
+
+22
+00:01:22,733 --> 00:01:25,800
+Gemini so sánh bằng chứng. Người quản trị quyết định.
+
+23
+00:01:26,167 --> 00:01:31,233
+Khách tự chọn giờ nhận, cửa hàng tiết kiệm chi phí
+giao lại, còn đối tác tận dụng tốt hơn từng ngăn tủ.
+
+24
+00:01:31,267 --> 00:01:36,633
+Với bảy đơn như thế, Linh kiếm được
+140.000 đồng, đủ mua một vé tháng Metro sinh viên.
+
+25
+00:01:36,667 --> 00:01:41,167
+Tận dụng chuyến tàu hay chuyến xe buýt có sẵn,
+Hà Nội có thể bớt những chuyến xe máy giao hàng riêng.
+
+26
+00:01:41,200 --> 00:01:44,800
+UniWay. Giao hàng tiện chuyến. Kết nối đô thị xanh.

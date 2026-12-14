@@ -1,0 +1,8 @@
+node_modules/
+.python/
+voices/
+review/
+.remotion/
+__pycache__/
+.cache/
+public/audio/*.wav

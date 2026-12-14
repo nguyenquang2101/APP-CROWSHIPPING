@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="320" viewBox="0 0 480 320">
+  <rect width="480" height="320" rx="20" fill="#eff6ff"/>
+  <rect x="24" y="24" width="432" height="272" rx="16" fill="#ffffff" stroke="#93c5fd" stroke-width="2"/>
+  <path d="M130 78 L350 78 L350 226 L168 226 L130 192 Z" fill="#fef3c7" stroke="#b45309" stroke-width="3"/>
+  <path d="M130 184 Q158 178 176 226 L168 226 L130 192 Z" fill="#3b82f6" fill-opacity="0.45" stroke="#1d4ed8" stroke-width="2"/>
+  <circle cx="152" cy="198" r="5" fill="#2563eb"/>
+  <circle cx="164" cy="212" r="4" fill="#2563eb"/>
+  <rect x="195" y="102" width="90" height="34" rx="6" fill="#059669"/>
+  <text x="240" y="123" font-family="Arial,sans-serif" font-size="11" font-weight="bold" fill="#ffffff" text-anchor="middle">VOID SEAL OK</text>
+  <rect x="44" y="40" width="228" height="26" rx="13" fill="#dbeafe"/>
+  <text x="158" y="57" font-family="Arial,sans-serif" font-size="11" font-weight="bold" fill="#1e40af" text-anchor="middle">ẨM ƯỚT &amp; MÓP GÓC HỘP (~30%)</text>
+  <text x="240" y="262" font-family="Arial,sans-serif" font-size="12" font-weight="bold" fill="#0f172a" text-anchor="middle">Tem VOID nguyên vẹn · Góc dưới trái bị ngấm nước mưa &amp; móp nhẹ</text>
+  <text x="240" y="280" font-family="Arial,sans-serif" font-size="11" fill="#64748b" text-anchor="middle">UniWay Evidence · Đối chiếu Mốc 2 (Khô ráo) → Mốc 3/4 (Ẩm góc)</text>
+</svg>

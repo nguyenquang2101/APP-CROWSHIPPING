@@ -1,0 +1,32 @@
+{
+  "name": "uniway-video",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "studio": "remotion studio src/index.tsx",
+    "tts": "node scripts/python.mjs voice",
+    "offline": "node scripts/python.mjs offline",
+    "preview": "node scripts/render.mjs --preview",
+    "audio": "node scripts/python.mjs mix",
+    "render": "node scripts/render.mjs",
+    "review": "node scripts/python.mjs review",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "remotion": "^4.0.400",
+    "@remotion/cli": "^4.0.400",
+    "@remotion/renderer": "^4.0.400",
+    "@remotion/bundler": "^4.0.400",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "@fontsource/be-vietnam-pro": "latest",
+    "edge-tts-universal": "latest",
+    "lucide-react": "^0.563.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "typescript": "^5.9.3"
+  }
+}

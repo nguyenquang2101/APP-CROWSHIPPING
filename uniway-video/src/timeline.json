@@ -1,0 +1,212 @@
+{
+  "total": 3150,
+  "scenes": [
+    {
+      "start": 0,
+      "duration": 360,
+      "name": "Một cuộc gọi nhỡ",
+      "cues": [
+        7,
+        140,
+        286
+      ]
+    },
+    {
+      "start": 360,
+      "duration": 420,
+      "name": "Năm bên cùng kết nối",
+      "cues": [
+        7,
+        127,
+        227,
+        339
+      ]
+    },
+    {
+      "start": 780,
+      "duration": 420,
+      "name": "Cửa hàng gửi kiện",
+      "cues": [
+        7,
+        144,
+        280
+      ]
+    },
+    {
+      "start": 1200,
+      "duration": 540,
+      "name": "Sinh viên tiện đường",
+      "cues": [
+        7,
+        150,
+        235,
+        366
+      ]
+    },
+    {
+      "start": 1740,
+      "duration": 480,
+      "name": "Trao hàng ở ga đích",
+      "cues": [
+        7,
+        109,
+        255,
+        369
+      ]
+    },
+    {
+      "start": 2220,
+      "duration": 360,
+      "name": "Bốn lớp bảo vệ",
+      "cues": [
+        7,
+        74,
+        181,
+        264
+      ]
+    },
+    {
+      "start": 2580,
+      "duration": 570,
+      "name": "Giá trị của chuyến đi",
+      "cues": [
+        7,
+        160,
+        322,
+        458
+      ]
+    }
+  ],
+  "captions": [
+    {
+      "start": 5,
+      "end": 117,
+      "text": "Ở Hà Nội, một cuộc gọi nhỡ có thể\nkhiến kiện hàng phải đi thêm một vòng."
+    },
+    {
+      "start": 138,
+      "end": 263,
+      "text": "Cùng lúc ấy, hàng chục nghìn\nsinh viên đi học bằng tàu điện và xe buýt mỗi ngày."
+    },
+    {
+      "start": 284,
+      "end": 354,
+      "text": "UniWay kết nối hai hành trình ấy."
+    },
+    {
+      "start": 365,
+      "end": 481,
+      "text": "Hiệu sách gửi một kiện hàng nhỏ vào tủ thông minh,\nhoặc gửi tại quầy ký gửi."
+    },
+    {
+      "start": 485,
+      "end": 581,
+      "text": "Sinh viên mang kiện hàng theo tuyến đi học.\nKhách chủ động chọn giờ nhận."
+    },
+    {
+      "start": 585,
+      "end": 693,
+      "text": "Ở trung tâm, UniWay dùng Gemini để hỗ trợ ghép tuyến,"
+    },
+    {
+      "start": 697,
+      "end": 774,
+      "text": "theo dõi tình trạng tủ và ghi nhận từng khoản tiền."
+    },
+    {
+      "start": 785,
+      "end": 917,
+      "text": "Hãy theo chân một cuốn giáo trình,\ntừ hiệu sách ở Cầu Diễn đến tay bạn đọc ở Cầu Giấy."
+    },
+    {
+      "start": 922,
+      "end": 1053,
+      "text": "Từ tin nhắn của khách, Gemini điền đơn,\nkiểm tra cân nặng và gợi ý tủ gần nhất."
+    },
+    {
+      "start": 1058,
+      "end": 1194,
+      "text": "Cửa hàng dán tem niêm phong, chụp ảnh đầu tiên,\nrồi quét mã gửi sách vào tủ ở ga đi."
+    },
+    {
+      "start": 1205,
+      "end": 1346,
+      "text": "Đúng tuyến đi học của Linh! Một ký sách,\nhai mươi nghìn đồng tiền công, không phải ứng tiền."
+    },
+    {
+      "start": 1348,
+      "end": 1431,
+      "text": "Linh nhận đơn, tìm tủ theo ảnh rồi quét mã lấy sách."
+    },
+    {
+      "start": 1433,
+      "end": 1562,
+      "text": "Cô chụp ảnh thứ hai để kiểm tra niêm phong.\nNếu hộp hỏng, cô được từ chối miễn phí."
+    },
+    {
+      "start": 1564,
+      "end": 1734,
+      "text": "Mỗi khi tàu vào bán kính 150 mét quanh ga, hành trình\ntự cập nhật cho cửa hàng, khách và điều phối viên."
+    },
+    {
+      "start": 1745,
+      "end": 1836,
+      "text": "Ở Cầu Giấy, Linh gửi sách vào tủ và chụp ảnh thứ ba."
+    },
+    {
+      "start": 1847,
+      "end": 1981,
+      "text": "Định vị tự tắt để bảo vệ riêng tư.\nHệ thống ghi nhận tiền công và phí cho đối tác."
+    },
+    {
+      "start": 1993,
+      "end": 2096,
+      "text": "Khách nhận mã sáu số, có thể tự lấy hàng hoặc nhờ người lấy hộ."
+    },
+    {
+      "start": 2107,
+      "end": 2214,
+      "text": "Bức ảnh thứ tư xác nhận cuốn sách đã\nđến tay người nhận, còn nguyên vẹn."
+    },
+    {
+      "start": 2225,
+      "end": 2283,
+      "text": "Mỗi kiện đều được sàng lọc trước khi gửi."
+    },
+    {
+      "start": 2292,
+      "end": 2389,
+      "text": "Bốn ảnh và lịch sử mở tủ giúp đối chiếu từng lần bàn giao."
+    },
+    {
+      "start": 2399,
+      "end": 2472,
+      "text": "Khi có sự cố, bảo hiểm hỗ trợ bồi thường."
+    },
+    {
+      "start": 2482,
+      "end": 2574,
+      "text": "Gemini so sánh bằng chứng. Người quản trị quyết định."
+    },
+    {
+      "start": 2585,
+      "end": 2737,
+      "text": "Khách tự chọn giờ nhận, cửa hàng tiết kiệm chi phí\ngiao lại, còn đối tác tận dụng tốt hơn từng ngăn tủ."
+    },
+    {
+      "start": 2738,
+      "end": 2899,
+      "text": "Với bảy đơn như thế, Linh kiếm được\n140.000 đồng, đủ mua một vé tháng Metro sinh viên."
+    },
+    {
+      "start": 2900,
+      "end": 3035,
+      "text": "Tận dụng chuyến tàu hay chuyến xe buýt có sẵn,\nHà Nội có thể bớt những chuyến xe máy giao hàng riêng."
+    },
+    {
+      "start": 3036,
+      "end": 3144,
+      "text": "UniWay. Giao hàng tiện chuyến. Kết nối đô thị xanh."
+    }
+  ]
+}

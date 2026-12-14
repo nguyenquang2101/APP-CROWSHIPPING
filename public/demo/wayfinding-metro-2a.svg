@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 300" fill="none">
+  <rect width="640" height="300" rx="16" fill="#F8FAFC"/>
+  <!-- Station Canopy -->
+  <rect x="24" y="20" width="592" height="54" rx="10" fill="#047857"/>
+  <text x="44" y="53" fill="#FFFFFF" font-family="system-ui, -apple-system, sans-serif" font-size="20" font-weight="700">GA METRO 2A · TẦNG TRUNG CHUYỂN (LỐI RA CỔNG B)</text>
+  <rect x="520" y="33" width="80" height="28" rx="14" fill="#ECFDF5"/>
+  <text x="560" y="52" text-anchor="middle" fill="#047857" font-family="system-ui, sans-serif" font-size="13" font-weight="800">METRO 2A</text>
+  <!-- Floor -->
+  <rect x="24" y="232" width="592" height="44" rx="8" fill="#E2E8F0"/>
+  <line x1="24" y1="232" x2="616" y2="232" stroke="#CBD5E1" stroke-width="2"/>
+  <!-- Ticket Gates Left -->
+  <rect x="44" y="138" width="126" height="94" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2"/>
+  <rect x="58" y="152" width="98" height="22" rx="4" fill="#EFF6FF"/>
+  <text x="107" y="167" text-anchor="middle" fill="#1D4ED8" font-family="system-ui, sans-serif" font-size="11" font-weight="700">CỔNG SOÁT VÉ</text>
+  <rect x="64" y="186" width="16" height="46" rx="3" fill="#94A3B8"/>
+  <rect x="99" y="186" width="16" height="46" rx="3" fill="#94A3B8"/>
+  <rect x="134" y="186" width="16" height="46" rx="3" fill="#94A3B8"/>
+  <!-- Escalator Middle -->
+  <rect x="196" y="116" width="136" height="116" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2"/>
+  <path d="M214 214 L310 144" stroke="#64748B" stroke-width="8" stroke-linecap="round"/>
+  <path d="M214 202 L310 132" stroke="#047857" stroke-width="3" stroke-linecap="round"/>
+  <text x="264" y="136" text-anchor="middle" fill="#0F172A" font-family="system-ui, sans-serif" font-size="11" font-weight="700">THANG CUỐN TẦNG 1</text>
+  <!-- Wayfinding Arrow -->
+  <path d="M174 254 H422" stroke="#047857" stroke-width="4" stroke-dasharray="8 6"/>
+  <polygon points="434,254 418,245 418,263" fill="#047857"/>
+  <rect x="235" y="241" width="128" height="26" rx="13" fill="#047857"/>
+  <text x="299" y="258" text-anchor="middle" fill="#FFFFFF" font-family="system-ui, sans-serif" font-size="12" font-weight="700">ĐI THẲNG ~20 MÉT</text>
+  <!-- Smart Locker Bank Highlighted Right -->
+  <rect x="370" y="96" width="232" height="136" rx="12" fill="#ECFDF5" stroke="#047857" stroke-width="3"/>
+  <rect x="384" y="110" width="204" height="26" rx="6" fill="#047857"/>
+  <text x="486" y="127" text-anchor="middle" fill="#FFFFFF" font-family="system-ui, sans-serif" font-size="12" font-weight="800">TỦ GỬI ĐỒ TỰ ĐỘNG · 24/7</text>
+  <!-- Locker Compartments -->
+  <rect x="388" y="146" width="38" height="34" rx="4" fill="#FFFFFF" stroke="#047857" stroke-width="1.5"/>
+  <rect x="432" y="146" width="38" height="34" rx="4" fill="#FFFFFF" stroke="#047857" stroke-width="1.5"/>
+  <rect x="476" y="146" width="36" height="74" rx="6" fill="#0F172A"/>
+  <rect x="483" y="156" width="22" height="26" rx="3" fill="#34D399"/>
+  <text x="494" y="198" text-anchor="middle" fill="#FFFFFF" font-family="monospace" font-size="9" font-weight="700">QR</text>
+  <rect x="518" y="146" width="32" height="34" rx="4" fill="#FFFFFF" stroke="#047857" stroke-width="1.5"/>
+  <rect x="556" y="146" width="32" height="34" rx="4" fill="#FFFFFF" stroke="#047857" stroke-width="1.5"/>
+  <rect x="388" y="186" width="82" height="34" rx="4" fill="#D1FAE5" stroke="#047857" stroke-width="1.5"/>
+  <text x="429" y="207" text-anchor="middle" fill="#047857" font-family="system-ui, sans-serif" font-size="11" font-weight="700">NGĂN M01–M08</text>
+  <rect x="518" y="186" width="70" height="34" rx="4" fill="#FFFFFF" stroke="#047857" stroke-width="1.5"/>
+</svg>

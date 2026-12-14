@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="320" viewBox="0 0 480 320">
+  <rect width="480" height="320" rx="20" fill="#ecfdf5"/>
+  <rect x="24" y="24" width="432" height="272" rx="16" fill="#ffffff" stroke="#a7f3d0" stroke-width="2"/>
+  <rect x="130" y="74" width="220" height="156" rx="10" fill="#d97706" fill-opacity="0.16" stroke="#b45309" stroke-width="3"/>
+  <line x1="130" y1="118" x2="350" y2="118" stroke="#b45309" stroke-width="2" stroke-dasharray="6 4"/>
+  <rect x="195" y="100" width="90" height="36" rx="6" fill="#059669"/>
+  <text x="240" y="122" font-family="Arial,sans-serif" font-size="12" font-weight="bold" fill="#ffffff" text-anchor="middle">VOID SEAL OK</text>
+  <rect x="44" y="40" width="170" height="28" rx="14" fill="#d1fae5"/>
+  <text x="129" y="59" font-family="Arial,sans-serif" font-size="12" font-weight="bold" fill="#065f46" text-anchor="middle">HỘP &amp; TEM NGUYÊN VẸN</text>
+  <text x="240" y="260" font-family="Arial,sans-serif" font-size="13" font-weight="bold" fill="#0f172a" text-anchor="middle">Hộp carton cứng vuông góc · Tem VOID không rách</text>
+  <text x="240" y="280" font-family="Arial,sans-serif" font-size="11" fill="#64748b" text-anchor="middle">UniWay 4-Stage Evidence · Smart Locker Hanoi</text>
+</svg>

@@ -1,0 +1,1090 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* =====================================================================
+       Hanoi Morning Transit — Xanh Nhịp Đô Thị (60 – 30 – 10 Sunlit Palette)
+       ===================================================================== */
+
+    /* 60% Warm Morning Mist Canvas & Crisp Surfaces */
+    --background: 100 18% 97%; /* #F6F8F5 */
+    --card: 0 0% 100%; /* #FFFFFF */
+    --popover: 0 0% 100%; /* #FFFFFF */
+    --border: 138 18% 88%; /* #DCE6DF */
+    --input: 138 18% 87%; /* #D7E2DA */
+
+    /* 30% Deep Pine Ink & Outdoor-Legible Secondary Moss (WCAG 2.2 AA >= 4.5:1) */
+    --foreground: 160 41% 10%; /* #0F241D */
+    --card-foreground: 160 41% 10%; /* #0F241D */
+    --popover-foreground: 160 41% 10%;
+    --secondary: 140 16% 94%; /* #EDF2EE */
+    --secondary-foreground: 160 41% 10%;
+    --muted: 140 16% 94%; /* #EDF2EE */
+    --muted-foreground: 157 14% 32%; /* #455C53 (AA >= 6.8:1 on white) */
+
+    /* 10% Hanoi Jade Primary + Sunlit Amber Vitality + Transit Semantics */
+    --primary: 161 92% 25%; /* #057A55 */
+    --primary-foreground: 0 0% 100%;
+    --accent: 224 76% 48%; /* #1D4ED8 */
+    --accent-foreground: 0 0% 100%;
+    --destructive: 0 74% 42%; /* #B91C1C */
+    --destructive-foreground: 0 0% 100%;
+    --ring: 161 92% 25%;
+    --radius: 0.75rem;
+    --uw-card-radius: 1.125rem;
+    --uw-dot: #10b981;
+    --uw-canopy: #0b3b2e;
+    --uw-sun: #d97706;
+    --uw-sun-bg: #fef3c7;
+
+    /* Refined Layered Elevation */
+    --uw-shadow: 0 1px 2px rgba(15, 36, 29, 0.04), 0 6px 20px -6px rgba(15, 36, 29, 0.06);
+    --uw-shadow-lift: 0 2px 6px rgba(15, 36, 29, 0.05), 0 16px 32px -12px rgba(5, 122, 85, 0.14);
+
+    /* Motion Curves */
+    --uw-fast: 170ms;
+    --uw-ease: cubic-bezier(0.16, 1, 0.3, 1);
+    --uw-reveal: 320ms;
+
+    /* Locked Semantic Hex Tokens */
+    --uw-bg: #f6f8f5;
+    --uw-surface: #ffffff;
+    --uw-border: #dce6df;
+    --uw-text-primary: #0f241d;
+    --uw-text-secondary: #455c53;
+    --uw-cta: #057a55;
+    --uw-cta-hover: #046245;
+
+    /* Hanoi Transit Line Identity */
+    --uw-metro2a-bg: #e7f7f0;
+    --uw-metro2a-fg: #057a55;
+    --uw-metro3-bg: #eaf2ff;
+    --uw-metro3-fg: #1d4ed8;
+    --uw-bus-bg: #fff1e6;
+    --uw-bus-fg: #c2410c;
+
+    /* Status Tones */
+    --uw-success-bg: #e7f7f0;
+    --uw-success-fg: #057a55;
+    --uw-warning-bg: #fef9e7;
+    --uw-warning-fg: #b45309;
+    --uw-danger-bg: #fef2f2;
+    --uw-danger-fg: #b91c1c;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    background-color: var(--uw-bg);
+    background-image:
+      radial-gradient(64rem 34rem at 10% -8%, rgba(16, 185, 129, 0.065), transparent 62%),
+      radial-gradient(52rem 28rem at 92% -4%, rgba(245, 158, 11, 0.045), transparent 58%);
+    background-attachment: fixed;
+    color: var(--uw-text-primary);
+    font-variant-numeric: tabular-nums;
+    @apply antialiased leading-relaxed;
+  }
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display), var(--font-sans), system-ui, sans-serif;
+  }
+}
+
+/* Hide harsh native scrollbars on horizontal pill/tab strips */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.uniway-marker {
+  background: transparent !important;
+  border: none !important;
+}
+
+.leaflet-popup-content-wrapper {
+  border-radius: 14px !important;
+  border: 1px solid var(--uw-border) !important;
+  box-shadow: 0 10px 28px -6px rgba(15, 36, 29, 0.14) !important;
+}
+
+.uniway-live-tooltip {
+  background-color: #ffffff !important;
+  border: 1px solid var(--uw-border) !important;
+  border-radius: 10px !important;
+  padding: 5px 10px !important;
+  box-shadow: 0 6px 16px rgba(15, 36, 29, 0.12) !important;
+}
+
+.uniway-live-tooltip::before {
+  border-top-color: #ffffff !important;
+}
+
+@layer components {
+  .uw-wrap {
+    @apply mx-auto w-full max-w-[1200px] px-4 md:px-8;
+  }
+  .uw-card {
+    border: 1px solid var(--uw-border);
+    border-radius: var(--uw-card-radius);
+    background: var(--uw-surface);
+    box-shadow: var(--uw-shadow);
+    transition:
+      border-color 200ms var(--uw-ease),
+      box-shadow 220ms var(--uw-ease),
+      transform 220ms var(--uw-ease);
+  }
+  .uw-card-interactive:hover {
+    border-color: rgba(5, 122, 85, 0.35);
+    box-shadow: var(--uw-shadow-lift);
+  }
+  .uw-canopy-card {
+    background:
+      radial-gradient(28rem 18rem at 92% 8%, rgba(52, 211, 153, 0.24), transparent 60%),
+      radial-gradient(20rem 14rem at 6% 100%, rgba(251, 191, 36, 0.14), transparent 62%),
+      linear-gradient(145deg, #0b3b2e 0%, #0d4b3a 58%, #075943 100%);
+    color: #ffffff;
+    border-radius: var(--uw-card-radius);
+    box-shadow: 0 14px 32px -12px rgba(11, 59, 46, 0.42);
+  }
+  .uw-icon {
+    @apply inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-brand-soft/70 hover:text-brand;
+    transition:
+      background-color var(--uw-fast) var(--uw-ease),
+      color var(--uw-fast) var(--uw-ease),
+      transform var(--uw-fast) var(--uw-ease);
+  }
+  .uw-sheet {
+    @apply fixed bottom-0 right-0 z-[1101] flex max-h-[92dvh] w-full flex-col rounded-t-3xl bg-white shadow-2xl outline-none md:top-0 md:max-h-none md:rounded-none;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .uw-field {
+    @apply h-12 w-full min-w-0 rounded-xl border border-input bg-white px-4 text-base text-foreground placeholder:text-muted-foreground/80 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/15;
+    transition:
+      border-color var(--uw-fast) var(--uw-ease),
+      box-shadow var(--uw-fast) var(--uw-ease),
+      background-color var(--uw-fast) var(--uw-ease);
+  }
+  .uw-title {
+    @apply font-display text-2xl font-bold leading-tight tracking-tight text-foreground sm:text-3xl;
+  }
+
+  /* Sliding Tabs (Sidebar rail, horizontal row, mobile thumb bottom bar) */
+  .uw-tabs {
+    @apply flex gap-1;
+  }
+  .uw-tabs button {
+    @apply relative isolate flex min-h-11 shrink-0 items-center gap-3 whitespace-nowrap rounded-xl px-4 text-sm font-medium text-muted-foreground;
+    transition:
+      color var(--uw-fast) var(--uw-ease),
+      background-color var(--uw-fast) var(--uw-ease);
+  }
+  .uw-tabs button:hover {
+    background: rgba(231, 247, 240, 0.65);
+    color: var(--uw-text-primary);
+  }
+  .uw-tabs button[aria-current] {
+    color: var(--uw-cta-hover);
+    font-weight: 600;
+  }
+  .uw-indicator {
+    @apply absolute inset-0 -z-10 rounded-xl border border-emerald-200/80;
+    background: var(--uw-metro2a-bg);
+    box-shadow: 0 2px 8px -2px rgba(5, 122, 85, 0.14);
+  }
+  .uw-count {
+    @apply ml-auto rounded-full bg-white/95 border border-emerald-200/70 px-2 py-0.5 text-[11px] font-semibold text-brand tabular-nums;
+  }
+  .uw-dot {
+    @apply absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full ring-2 ring-white;
+    background: var(--uw-dot);
+  }
+  .uw-tabs-rail,
+  .uw-tabs-row {
+    @apply overflow-x-auto;
+    scrollbar-width: none;
+  }
+  @media (min-width: 1024px) {
+    .uw-tabs-rail {
+      @apply flex-col;
+    }
+  }
+}
+
+/* Live Breathing Beacon for active transit / GPS / availability */
+@keyframes uw-beacon {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.75;
+  }
+  70% {
+    transform: scale(2.15);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(2.15);
+    opacity: 0;
+  }
+}
+.uw-beacon-ring {
+  animation: uw-beacon 2.1s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--uw-text-secondary);
+  opacity: 0.78;
+}
+
+@media (max-width: 767px) {
+  label:has(> input[type="file"]) {
+    min-height: 44px;
+  }
+}
+
+:focus-visible {
+  outline: 2.5px solid var(--uw-cta);
+  outline-offset: 2.5px;
+}
+
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+button:enabled:not([data-motion]):not([style*="transform"]):active,
+a.uw-action:active {
+  transform: scale(0.975);
+}
+
+button:not([data-motion]),
+a.uw-action {
+  transition:
+    transform var(--uw-fast) var(--uw-ease),
+    background-color var(--uw-fast) var(--uw-ease),
+    border-color var(--uw-fast) var(--uw-ease),
+    color var(--uw-fast) var(--uw-ease),
+    box-shadow var(--uw-fast) var(--uw-ease);
+}
+
+button[data-motion] {
+  transition:
+    background-color var(--uw-fast) var(--uw-ease),
+    border-color var(--uw-fast) var(--uw-ease),
+    color var(--uw-fast) var(--uw-ease),
+    box-shadow var(--uw-fast) var(--uw-ease);
+}
+
+@media (max-width: 767px) {
+  :where(main, header, .uw-sheet) button:not(.leaflet-control) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  :where(main, .uw-sheet) button:is(.bg-brand, .bg-primary, .bg-emerald-700, .bg-emerald-600) {
+    min-height: 48px;
+  }
+  :where(main, .uw-sheet)
+    :is(input, select, textarea):not([type="checkbox"], [type="radio"], [type="file"]) {
+    font-size: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+  button:enabled:not([data-motion]):not([style*="transform"]):active,
+  a.uw-action:active {
+    transform: none;
+  }
+}
+
+/* =====================================================================
+   Interactive Hanoi Morning Transit Hero Scene (/)
+   ===================================================================== */
+@layer components {
+  .role-icon {
+    @apply inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl;
+  }
+  .transit-scene {
+    @apply relative overflow-hidden rounded-[26px] border border-emerald-200/80 px-2.5 pb-4 pt-3 sm:px-4 sm:pb-5 sm:pt-5;
+    background:
+      radial-gradient(28rem 18rem at 76% 18%, rgba(253, 224, 71, 0.28), transparent 62%),
+      linear-gradient(180deg, #dff5ec 0%, #ebf9f3 58%, #e4f3ec 100%);
+    box-shadow:
+      0 2px 6px rgba(15, 36, 29, 0.04),
+      0 18px 40px -18px rgba(5, 122, 85, 0.22);
+  }
+}
+
+.flow-box {
+  transform: translate(320px, 112px);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .metro-train {
+    animation: train-run 6s cubic-bezier(0.42, 0, 0.22, 1) infinite;
+  }
+  .flow-box {
+    animation: parcel-run 6s cubic-bezier(0.42, 0, 0.22, 1) infinite;
+  }
+  .cloud-drift-slow {
+    animation: cloud-drift 18s ease-in-out infinite alternate;
+  }
+  .cloud-drift-fast {
+    animation: cloud-drift 12s ease-in-out infinite alternate-reverse;
+  }
+  .sun-glow-breathe {
+    animation: sun-breathe 5.5s ease-in-out infinite;
+    transform-origin: 472px 66px;
+  }
+  .transit-scene[data-paused="true"]
+    :is(.metro-train, .flow-box, .cloud-drift-slow, .cloud-drift-fast, .sun-glow-breathe) {
+    animation-play-state: paused;
+  }
+}
+
+@keyframes cloud-drift {
+  from {
+    transform: translateX(-8px);
+  }
+  to {
+    transform: translateX(12px);
+  }
+}
+
+@keyframes sun-breathe {
+  0%,
+  100% {
+    opacity: 0.32;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.56;
+    transform: scale(1.09);
+  }
+}
+
+@keyframes train-run {
+  0%,
+  28% {
+    transform: translateX(-44px);
+  }
+  62%,
+  100% {
+    transform: translateX(32px);
+  }
+}
+
+@keyframes parcel-run {
+  0%,
+  100% {
+    transform: translate(57px, 108px);
+    opacity: 0;
+  }
+  6% {
+    transform: translate(57px, 108px);
+    opacity: 1;
+  }
+  17%,
+  24% {
+    transform: translate(161px, 178px);
+  }
+  31% {
+    transform: translate(222px, 112px);
+  }
+  61% {
+    transform: translate(392px, 112px);
+  }
+  68%,
+  74% {
+    transform: translate(483px, 178px);
+  }
+  84%,
+  92% {
+    transform: translate(552px, 158px);
+    opacity: 1;
+  }
+  97% {
+    transform: translate(552px, 158px);
+    opacity: 0;
+  }
+}
+
+/* =====================================================================
+   Student Mobile Bottom Navigation + Transit Route Ticket Stops
+   ===================================================================== */
+@layer components {
+  .uw-tabs-bottom {
+    @apply uw-card grid grid-cols-4 p-1.5;
+  }
+  .uw-tabs.uw-tabs-bottom {
+    display: grid;
+  }
+  .uw-tabs-bottom button {
+    @apply justify-center;
+  }
+  .uw-tabs-bottom .uw-count {
+    @apply ml-0;
+  }
+  .uw-stops p {
+    @apply relative pl-6 leading-6;
+  }
+  .uw-stops p:first-child {
+    @apply pb-3.5;
+  }
+  .uw-stops p::before {
+    content: "";
+    position: absolute;
+    top: 7px;
+    left: 1px;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    border: 2.5px solid var(--uw-cta);
+    background: #ffffff;
+  }
+  .uw-stops p:last-child::before {
+    border-radius: 3px;
+    background: var(--uw-cta);
+    box-shadow: 0 0 0 3px rgba(5, 122, 85, 0.14);
+  }
+  .uw-stops p:first-child::after {
+    content: "";
+    position: absolute;
+    left: 5.5px;
+    top: 20px;
+    bottom: -2px;
+    border-left: 2px dashed rgba(5, 122, 85, 0.38);
+  }
+  @media (max-width: 767px) {
+    .uw-tabs-bottom {
+      @apply fixed inset-x-0 bottom-0 z-[1001] rounded-t-2xl rounded-b-none border-x-0 border-b-0 bg-white/95 px-2 pt-2 backdrop-blur-xl;
+      box-shadow: 0 -8px 28px -10px rgba(15, 36, 29, 0.14);
+      padding-bottom: max(10px, env(safe-area-inset-bottom));
+    }
+    .uw-tabs-bottom button {
+      @apply flex-col gap-1 px-0 py-2 text-[11px] font-medium;
+    }
+    .uw-tabs-bottom .uw-count {
+      @apply hidden;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .uw-check {
+    animation: check-mark var(--uw-reveal) var(--uw-ease);
+  }
+}
+@keyframes check-mark {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  65% {
+    transform: scale(1.1);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* =====================================================================
+   Tactile 3D Smart Locker Console (/kiosk)
+   ===================================================================== */
+@layer components {
+  .locker-cell {
+    @apply relative min-h-[86px] rounded-xl border text-center;
+    perspective: 540px;
+    scroll-margin-block: 30vh;
+    transition:
+      border-color 180ms var(--uw-ease),
+      box-shadow 200ms var(--uw-ease);
+  }
+  .locker-door {
+    @apply absolute inset-0 flex flex-col items-center justify-center rounded-xl text-xs;
+    transform-origin: 0 50%;
+    transition:
+      transform 460ms cubic-bezier(0.22, 1.32, 0.36, 1),
+      background-color 240ms var(--uw-ease),
+      box-shadow 240ms var(--uw-ease);
+    backface-visibility: hidden;
+    background: inherit;
+  }
+  .locker-cell[data-open="true"] {
+    border: 2px solid #34d399;
+    background: radial-gradient(circle at 65% 50%, #059669 0%, #0b3b2e 85%);
+    color: #ffffff;
+    box-shadow:
+      0 0 0 4px rgba(16, 185, 129, 0.22),
+      0 12px 24px -8px rgba(5, 122, 85, 0.4);
+    z-index: 2;
+  }
+  .locker-cell[data-open="true"] .locker-door {
+    background: linear-gradient(135deg, #d1fae5 0%, #a7f3d0 100%);
+    color: var(--uw-canopy);
+    transform: rotateY(-82deg);
+    box-shadow: 6px 0 18px rgba(11, 59, 46, 0.25);
+  }
+  .locker-cell:hover {
+    border-color: var(--uw-cta);
+    box-shadow: 0 6px 14px -6px rgba(5, 122, 85, 0.24);
+  }
+}
+
+/* =====================================================================
+   Unified Workspace Rail & Responsive Data Tables (/merchant, /admin, /pudo)
+   ===================================================================== */
+.no-scrollbar > button,
+.overflow-x-auto > button {
+  flex-shrink: 0;
+}
+
+.uw-workspace {
+  max-width: 1480px;
+  margin: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+
+.uw-sidebar {
+  position: sticky;
+  top: 64px;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(12px);
+  z-index: 40;
+  border-bottom: 1px solid var(--uw-border);
+  padding: 10px 12px;
+}
+
+.uw-workarea {
+  min-width: 0;
+  padding: 20px 16px 56px;
+}
+
+.uw-workarea > * + * {
+  margin-top: 20px;
+}
+
+.uw-workarea .uw-card,
+.uw-workarea .shadow-md {
+  box-shadow: var(--uw-shadow);
+}
+
+.uw-workarea .font-extrabold,
+.uw-workarea .font-black {
+  font-weight: 700;
+}
+
+.uw-workarea .leaflet-container,
+.uw-sheet .leaflet-container {
+  isolation: isolate;
+  z-index: 0;
+}
+
+.uw-table-frame {
+  border: 1px solid var(--uw-border);
+  border-radius: var(--uw-card-radius);
+  overflow: hidden;
+  background: white;
+  box-shadow: var(--uw-shadow);
+}
+
+.uw-table {
+  overflow-wrap: anywhere;
+  text-align: left;
+  width: 100%;
+  font-size: 13px;
+}
+
+.uw-table th {
+  white-space: nowrap;
+  font-weight: 600;
+  font-size: 12px;
+  background: var(--uw-bg);
+  color: var(--uw-text-secondary);
+}
+
+.uw-table :is(th, td) {
+  padding: 14px 16px;
+}
+
+.uw-table tr {
+  border-bottom: 1px solid var(--uw-border);
+  transition: background-color 140ms var(--uw-ease);
+}
+
+.uw-table tbody tr:last-child {
+  border: none;
+}
+
+.uw-table tbody tr {
+  cursor: pointer;
+}
+
+.uw-table tbody tr:is(:hover, :focus-within) {
+  background: rgba(231, 247, 240, 0.55);
+}
+
+.uw-table button {
+  font-weight: 600;
+  color: var(--uw-cta);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.uw-table small {
+  display: block;
+  font-size: 12px;
+  color: var(--uw-text-secondary);
+}
+
+.uw-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 1px;
+  background: var(--uw-border);
+  border: 1px solid var(--uw-border);
+  border-radius: var(--uw-card-radius);
+  overflow: hidden;
+  box-shadow: var(--uw-shadow);
+}
+
+.uw-stats > div {
+  background: white;
+  padding: 14px 16px;
+  font-size: 12px;
+  color: var(--uw-text-secondary);
+}
+
+.uw-stats strong {
+  display: block;
+  font-family: var(--font-display), var(--font-sans), sans-serif;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--uw-text-primary);
+  margin-top: 2px;
+}
+
+@media (min-width: 1024px) {
+  .uw-workspace {
+    grid-template-columns: 244px minmax(0, 1fr);
+  }
+  .uw-workarea {
+    padding: 32px clamp(20px, 2.5vw, 40px) 68px;
+  }
+  .uw-sidebar {
+    padding: 28px 14px;
+    height: calc(100dvh - 64px);
+    overflow-y: auto;
+    border-bottom: 0;
+    border-right: 1px solid var(--uw-border);
+  }
+  .uw-tabs-rail button {
+    gap: 11px;
+    font-size: 13.5px;
+    padding-inline: 14px;
+  }
+}
+
+@media (max-width: 767px) {
+  .uw-live-filters button {
+    min-width: 136px;
+  }
+  .uw-table,
+  .uw-table tbody {
+    display: block;
+  }
+  .uw-table thead {
+    position: absolute;
+    clip-path: inset(100%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .uw-table tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px 12px;
+    padding: 12px 16px;
+    align-items: center;
+  }
+  .uw-table td {
+    padding: 0;
+    overflow-wrap: anywhere;
+  }
+  .uw-table td:nth-child(even) {
+    text-align: right;
+  }
+  .uw-table td:nth-child(5) {
+    grid-column: 1/-1;
+  }
+  .uw-table button {
+    display: inline-flex;
+    flex-direction: column;
+    justify-content: center;
+    white-space: normal;
+  }
+  .uw-workarea :is(button, a) {
+    white-space: normal;
+  }
+  .uw-workarea .uw-tabs button {
+    white-space: nowrap;
+  }
+  .uw-stats {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* =====================================================================
+   UniWay Game-Style Interactive Onboarding (driver.js 1.14 Eco-Transit)
+   ===================================================================== */
+.driver-overlay {
+  fill: rgba(11, 59, 46, 0.72) !important;
+}
+
+/* Vivid Lime-Sprout (#BEF264) Spotlight Halo around Active Target */
+.driver-active-element {
+  outline: 3px solid #bef264 !important;
+  outline-offset: 4px !important;
+  box-shadow:
+    0 0 0 6px rgba(190, 242, 100, 0.34),
+    0 12px 30px -8px rgba(11, 59, 46, 0.45) !important;
+  border-radius: 14px;
+}
+
+/* Hide floating Copilot FAB while a spotlight tour is active (unless it IS the spotlighted target) */
+body.driver-active [data-tour="copilot-launcher"]:not(.driver-active-element) {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+body .driver-popover.uniway-tour-popover {
+  --driver-popover-font-family: var(--font-sans), "Be Vietnam Pro", system-ui, sans-serif;
+  --driver-instruction-background: #ecfdf5;
+  --driver-instruction-color: #065f46;
+  --driver-instruction-indicator-color: #057a55;
+  --driver-instruction-done-background: #dcfce7;
+  --driver-instruction-done-color: #065f46;
+  --driver-instruction-radius: 10px;
+  --driver-instruction-padding: 8px 11px;
+  --driver-feedback-color: #b45309;
+  --driver-nudge-color: #bef264;
+  background-color: #ffffff !important;
+  opacity: 1 !important;
+  color: #0f241d !important;
+  border: 1.5px solid #a7f3d0 !important;
+  border-radius: 18px !important;
+  padding: 0 !important;
+  min-width: 280px !important;
+  max-width: 356px !important;
+  overflow: hidden !important;
+  z-index: 1000000001 !important;
+  box-shadow:
+    0 20px 44px -12px rgba(11, 59, 46, 0.44),
+    0 0 0 1px rgba(190, 242, 100, 0.5) !important;
+}
+
+body .driver-popover.uniway-tour-popover .driver-popover-title {
+  background: linear-gradient(135deg, #0b3b2e 0%, #065f46 100%) !important;
+  color: #ffffff !important;
+  font-family: var(--font-display), var(--font-sans), sans-serif !important;
+  font-size: 15px !important;
+  font-weight: 700 !important;
+  line-height: 1.35 !important;
+  padding: 13px 42px 12px 16px !important;
+  margin: 0 !important;
+  border-bottom: 2px solid #bef264 !important;
+}
+
+body .driver-popover.uniway-tour-popover .driver-popover-description {
+  background-color: #ffffff !important;
+  padding: 12px 16px 4px !important;
+  font-size: 13.5px !important;
+  line-height: 1.55 !important;
+  color: #1e352d !important;
+}
+
+body .driver-popover.uniway-tour-popover .driver-popover-footer {
+  margin-top: 12px !important;
+  padding: 10px 14px 13px !important;
+  background-color: #f6f8f5 !important;
+  border-top: 1px solid #dce6df !important;
+  gap: 8px !important;
+  flex-wrap: wrap !important;
+}
+
+body .driver-popover.uniway-tour-popover .driver-popover-next-btn {
+  background-color: #065f46 !important;
+  border-color: #065f46 !important;
+  color: #ffffff !important;
+}
+
+body .driver-popover.uniway-tour-popover .driver-popover-next-btn:hover {
+  background-color: #044e3a !important;
+  border-color: #044e3a !important;
+  color: #ffffff !important;
+}
+
+.driver-popover.uniway-tour-popover .driver-popover-close-btn {
+  top: 8px;
+  right: 8px;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  color: #d1fae5;
+  font-size: 18px;
+  line-height: 30px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.driver-popover.uniway-tour-popover .driver-popover-close-btn:hover,
+.driver-popover.uniway-tour-popover .driver-popover-close-btn:focus-visible {
+  background: rgba(190, 242, 100, 0.28);
+  color: #ffffff;
+}
+
+.driver-popover.uniway-tour-popover .driver-popover-description {
+  padding: 12px 16px 4px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: #243c34;
+}
+
+.driver-popover.uniway-tour-popover .driver-popover-instruction {
+  margin: 8px 16px 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  border: 1px solid #a7f3d0;
+}
+
+.driver-popover.uniway-tour-popover .driver-popover-feedback {
+  margin: 8px 16px 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #fef9e7;
+  border: 1px solid #fde68a;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #b45309;
+}
+
+.driver-popover.uniway-tour-popover .driver-popover-footer {
+  margin-top: 12px;
+  padding: 10px 14px 13px;
+  background: #f6f8f5;
+  border-top: 1px solid #dce6df;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.driver-popover.uniway-tour-popover .driver-popover-progress-text {
+  font-size: 12px;
+  font-weight: 700;
+  color: #065f46;
+  background: #e7f7f0;
+  border: 1px solid #a7f3d0;
+  border-radius: 999px;
+  padding: 3px 9px;
+}
+
+.driver-popover.uniway-tour-popover .driver-popover-footer-btn {
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f241d;
+  text-shadow: none;
+}
+
+.driver-popover.uniway-tour-popover .driver-popover-footer-btn:hover {
+  background: #e7f7f0;
+  border-color: #057a55;
+  color: #065f46;
+}
+
+.driver-popover.uniway-tour-popover .driver-popover-next-btn {
+  background: #065f46;
+  border-color: #065f46;
+  color: #ffffff;
+}
+
+.driver-popover.uniway-tour-popover .driver-popover-next-btn:hover {
+  background: #044e3a;
+  border-color: #044e3a;
+  color: #ffffff;
+}
+
+.driver-popover.uniway-tour-popover .uniway-tour-skip-btn {
+  border: none;
+  background: transparent;
+  color: #455c53;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 8px;
+  cursor: pointer;
+  border-radius: 8px;
+}
+
+.driver-popover.uniway-tour-popover .uniway-tour-skip-btn:hover {
+  background: #e2ebe5;
+  color: #0f241d;
+}
+
+.driver-popover.uniway-tour-popover .driver-popover-arrow-side-bottom {
+  border-bottom-color: #0b3b2e;
+}
+
+.driver-popover.uniway-tour-popover .driver-popover-arrow-side-top {
+  border-top-color: #f6f8f5;
+}
+
+/* Driver.js Eco-Transit Hints Beacons */
+.uniway-hint-beacon {
+  --driver-hint-color: #84cc16;
+  --driver-hint-size: 22px;
+}
+
+.uniway-hint-beacon .driver-hint-dot {
+  background-color: #065f46;
+  border: 2px solid #bef264;
+}
+
+.uniway-hint-beacon .driver-hint-pulse {
+  background-color: #bef264;
+}
+
+/* Driver.js Eco-Transit Checklist Widget */
+.driver-checklist.uniway-checklist {
+  --driver-checklist-color: #065f46;
+  --driver-checklist-offset-x: 16px;
+  --driver-checklist-offset-y: 20px;
+}
+
+.driver-checklist.uniway-checklist .driver-checklist-launcher {
+  background: linear-gradient(135deg, #0b3b2e 0%, #065f46 100%);
+  border: 1.5px solid #bef264;
+  border-radius: 999px;
+  padding: 9px 14px;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 10px 26px -8px rgba(11, 59, 46, 0.45);
+}
+
+.driver-checklist.uniway-checklist .driver-checklist-launcher-count {
+  color: #bef264;
+  font-weight: 700;
+}
+
+.driver-checklist.uniway-checklist .driver-checklist-panel {
+  border-radius: 18px;
+  border: 1.5px solid #a7f3d0;
+  box-shadow: 0 20px 44px -12px rgba(11, 59, 46, 0.3);
+}
+
+/* Mobile 390px safety: never overflow viewport or hide behind Student bottom nav */
+@media (max-width: 767px) {
+  body .driver-popover.uniway-tour-popover {
+    min-width: min(286px, calc(100vw - 24px)) !important;
+    max-width: calc(100vw - 24px) !important;
+    max-height: calc(100dvh - 132px) !important;
+    overflow-y: auto !important;
+  }
+
+  .driver-checklist.uniway-checklist {
+    --driver-checklist-offset-x: 12px;
+    --driver-checklist-offset-y: 84px;
+    right: auto !important;
+    max-width: calc(100vw - 148px);
+  }
+
+  .driver-checklist.uniway-checklist .driver-checklist-panel {
+    width: calc(100vw - 24px);
+    max-width: calc(100vw - 24px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .driver-active-element {
+    transition: none !important;
+  }
+  .driver-popover.uniway-tour-popover {
+    animation: none !important;
+  }
+}
+
+/* Print only the current label. Keep access codes and the rest of the workspace off paper. */
+@media print {
+  body:has(.uw-print-label) {
+    overflow: visible !important;
+    height: auto !important;
+  }
+  body:has(.uw-print-label) :not(:has(.uw-print-label), .uw-print-label, .uw-print-label *) {
+    display: none !important;
+  }
+  body:has(.uw-print-label) :has(.uw-print-label) {
+    display: block !important;
+    position: static !important;
+    transform: none !important;
+    overflow: visible !important;
+    height: auto !important;
+    max-height: none !important;
+    width: auto !important;
+    max-width: none !important;
+    box-shadow: none !important;
+    border: none !important;
+    padding: 0 !important;
+  }
+  .uw-print-label {
+    width: 100%;
+    max-width: 145mm;
+    color: #000;
+    break-inside: avoid;
+  }
+}
+@media (max-width: 767px) {
+  .driver-checklist.uniway-checklist {
+    --driver-checklist-offset-y: calc(90px + env(safe-area-inset-bottom));
+  }
+  body:has([role="dialog"]) .driver-checklist,
+  body:has([role="dialog"]) .driver-hint {
+    visibility: hidden;
+  }
+}
+
+.uw-workarea > .uw-card + .uw-card,
+.uw-workarea > .uw-card + div {
+  margin-top: 16px;
+}
+@media (max-width: 767px) {
+  body:has([role="dialog"]) [data-tour="copilot-launcher"] {
+    visibility: hidden;
+  }
+  .driver-popover.uniway-tour-popover button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .uw-workarea input[type="search"],
+  .uw-workarea input[type="text"] {
+    min-height: 44px;
+  }
+}

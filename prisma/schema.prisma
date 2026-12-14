@@ -1,0 +1,594 @@
+// UniWay - Commercial Urban Crowdshipping & Smart Locker Platform (Hanoi)
+// Local: SQLite (zero-config). Production (Supabase/Neon/Vercel): change provider to "postgresql".
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  transitPulses         TransitPulse[]
+  id                    String    @id @default(cuid())
+  email                 String    @unique
+  passwordHash          String
+  fullName              String
+  phoneMasked           String
+  role                  String    @default("STUDENT") // STUDENT | MERCHANT | ADMIN | PUDO_PARTNER
+  dob                   DateTime?
+  universityName        String?
+  campusArea            String?   // Cầu Giấy – Xuân Thủy | Hà Đông – Nguyễn Trãi | Bách – Kinh – Xây | Đống Đa – Chùa Bộc – Láng
+  studentCode           String?
+  studentCardUrl        String?
+  studentIdVerified     Boolean   @default(false)
+  verificationStatus    String    @default("PENDING") // PENDING | VERIFIED | REJECTED
+  isAvailable           Boolean   @default(true)      // Free On/Off toggle for students
+  autoSuggestBundling   Boolean   @default(true)      // Independent toggle 1: Auto suggest en-route bundling
+  manualAcceptMode      Boolean   @default(true)      // Independent toggle 2: Student manually selects orders
+  activeShiftLine       String?                       // Priority commute shift line: 2A | 3 | BUS
+  activeShiftStartedAt  DateTime?
+  activeShiftEndsAt     DateTime?
+  shopName              String?
+  shopAddress           String?
+  merchantApiKey        String?   @unique
+  merchantWebhookUrl    String?
+  merchantWebhookSecret String?
+  walletBalance         Int       @default(0)         // VNĐ
+  pendingBalance        Int       @default(0)         // VNĐ held pending buyer confirmation or 2h auto-release (BRONZE/SILVER)
+  escrowBalance         Int       @default(0)         // VNĐ held in Zero-COD escrow (Merchants)
+  trustScore            Float     @default(100)       // 0..100 student reliability score
+  trustTier             String    @default("BRONZE")  // BRONZE (<=300k) | SILVER (<=1M) | GOLD (<=2M + instant payout)
+  safeDeliveryStreak    Int       @default(0)         // Consecutive safe deliveries (every 5 -> +15.000đ bonus)
+  referralCode          String?   @unique             // Campus peer referral code (e.g. UNI-QUAN24)
+  referredById          String?                       // Referring student User ID (Shopopop referral bonus)
+  referralRewarded      Boolean   @default(false)     // True once +15.000đ mutual bonus paid on 1st completed order
+  totalCo2Saved         Float     @default(0)         // kg CO2 saved
+  completedOrders       Int       @default(0)
+  ratingAvg             Float     @default(5.0)
+  isDemoAccount         Boolean   @default(false)
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  referredBy            User?                @relation("UserReferrals", fields: [referredById], references: [id], onDelete: SetNull)
+  referrals             User[]               @relation("UserReferrals")
+  routes                StudentRoute[]
+  managedLockers        SmartLocker[]        @relation("PartnerManager")
+  merchantOrders        Order[]              @relation("MerchantOrders")
+  studentOrders         Order[]              @relation("StudentOrders")
+  orderLegs             OrderLeg[]
+  checkpoints           OrderCheckpoint[]
+  walletTransactions    WalletTransaction[]
+  incidentReports       IncidentReport[]
+  lockerAuditLogs       LockerAuditLog[]
+  orderMessages         OrderMessage[]
+  paymentOrders         PaymentOrder[]
+  notifications         Notification[]
+  webhookLogs           MerchantWebhookLog[]
+
+  @@index([role])
+  @@index([campusArea])
+  @@index([verificationStatus])
+}
+
+model SmartLocker {
+  id                 String   @id @default(cuid())
+  code               String   @unique // C01..C12, S1..S12, BUS_CG, BUS_HUST, ...
+  name               String
+  shortName          String
+  type               String   // METRO_2A | METRO_3 | BUS_HUB
+  lineCode           String   // 2A | 3 | BUS
+  stationOrder       Int?     // Ordered index along Metro 2A (1..12) or Metro 3 (1..12)
+  areaName           String   @default("Hà Nội") // Commercial Hanoi hub area label
+  address            String
+  district           String
+  nearbyUniversities String
+  busLines           String   // Comma-separated bus lines serving this hub/station
+  operatingHours     String   @default("05:30–22:00")
+  peakHeadwayMin     Int      @default(6)
+  offPeakHeadwayMin  Int      @default(12)
+  lat                Float
+  lng                Float
+  totalSlots           Int      @default(18)
+  availableSlots       Int      @default(16)
+  smallSlotsAvail      Int      @default(8)
+  mediumSlotsAvail     Int      @default(8)
+  provider             String   @default("VIETTEL_SMARTBOX") // VIETTEL_SMARTBOX | VNPOST_POSTSMART | SANTAPOCKET | UNIWAY_PUDO
+  integrationMode      String   @default("PARTNER_API")      // PARTNER_API | PASSTHROUGH_BYOL | PUDO_COUNTER
+  slotFeeVnd           Int      @default(0)                  // External locker rental fee (3,500-4,000đ) or PUDO commission (2,000đ)
+  providerInstructions String   @default("")                 // 2-line provider-specific Vietnamese unlock instructions
+  landmarkPhotoUrl     String   @default("/demo/wayfinding-metro-2a.svg") // Denmark CrowdShip visual locker wayfinding photo
+  walkingHint          String   @default("")                 // Exact station exit/escalator/shelter wayfinding cue
+  partnerManagerId     String?                               // Owner User ID when integrationMode = PUDO_COUNTER
+  status               String   @default("ACTIVE") // ACTIVE | MAINTENANCE | UPCOMING
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  partnerManager       User?          @relation("PartnerManager", fields: [partnerManagerId], references: [id], onDelete: SetNull)
+  slots                LockerSlot[]
+  auditLogs            LockerAuditLog[]
+  pickupOrders         Order[]        @relation("PickupLocker")
+  dropoffOrders        Order[]        @relation("DropoffLocker")
+  transferOrders       Order[]        @relation("TransferLocker")
+  legOrigins           OrderLeg[]     @relation("LegOriginLocker")
+  legDests             OrderLeg[]     @relation("LegDestLocker")
+  originRoutes         StudentRoute[] @relation("OriginRouteLocker")
+  destRoutes           StudentRoute[] @relation("DestRouteLocker")
+
+  @@index([type])
+  @@index([areaName])
+  @@index([status])
+  @@index([provider])
+  @@index([integrationMode])
+}
+
+model LockerSlot {
+  id             String      @id @default(cuid())
+  lockerId       String
+  slotCode       String      // S01..S10, M01..M10
+  size           String      // S | M
+  status         String      @default("AVAILABLE") // AVAILABLE | RESERVED | OCCUPIED | OPEN | FAULTY | MAINTENANCE
+  currentOrderId String?
+  lastOpenedAt   DateTime?
+  locker         SmartLocker @relation(fields: [lockerId], references: [id], onDelete: Cascade)
+
+  @@unique([lockerId, slotCode])
+  @@index([lockerId, status])
+  @@index([lockerId, size, status])
+  @@index([currentOrderId])
+}
+
+model LockerAuditLog {
+  id        String      @id @default(cuid())
+  lockerId  String
+  slotCode  String
+  orderId   String?
+  actorId   String?
+  actorRole String      // ADMIN | STUDENT | MERCHANT | RECIPIENT | SYSTEM
+  action    String      // REMOTE_UNLOCK | MAINTENANCE_LOCK | MAINTENANCE_UNLOCK | DEPOSIT_ORIGIN | STUDENT_PICKUP | STUDENT_DROPOFF | RELAY_HANDOFF | RECIPIENT_PICKUP | PROXY_AUTHORIZED | PROXY_PICKUP | RETURN_CREATED | BACKUP_DISPATCH
+  note      String
+  createdAt DateTime    @default(now())
+
+  locker    SmartLocker @relation(fields: [lockerId], references: [id], onDelete: Cascade)
+  actor     User?       @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  order     Order?      @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([lockerId, createdAt])
+  @@index([orderId, createdAt])
+  @@index([action])
+}
+
+model StudentRoute {
+  id             String      @id @default(cuid())
+  userId         String
+  label          String
+  mode           String      // METRO | BUS
+  lineCode       String      // 2A | 3 | 26 | 32 | BRT01 | ...
+  originLockerId String
+  destLockerId   String
+  daysOfWeek     String      // e.g. "T2,T4,T6"
+  scheduleSlot   String      // e.g. "07:00–08:30"
+  isPeakHour     Boolean     @default(true)
+  isActive       Boolean     @default(true)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  user           User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  originLocker   SmartLocker @relation("OriginRouteLocker", fields: [originLockerId], references: [id])
+  destLocker     SmartLocker @relation("DestRouteLocker", fields: [destLockerId], references: [id])
+
+  @@index([userId, isActive])
+}
+
+model Order {
+  id                   String      @id @default(cuid())
+  trackingCode         String      @unique // e.g. UW-2A-1001, UW-RL-1019, UW-RT-1020
+  merchantId           String
+  studentId            String?
+  pickupLockerId       String
+  dropoffLockerId      String
+  pickupSlotCode       String?
+  dropoffSlotCode      String?
+  // Multi-hop Relay (2-leg handoff via Transfer Hub)
+  isRelay              Boolean     @default(false)
+  transferLockerId     String?
+  transferSlotCode     String?
+  // Delivery Service Tier, Bundling Group, Inter-Store Transfer & BYOL Third-Party Access Codes
+  orderKind            String      @default("CUSTOMER_DELIVERY") // CUSTOMER_DELIVERY | INTER_STORE_TRANSFER
+  sourceBranchName     String?                                   // Sending branch name when INTER_STORE_TRANSFER
+  destBranchName       String?                                   // Receiving branch name when INTER_STORE_TRANSFER
+  serviceTier          String      @default("SAVER_BATCH") // SAVER_BATCH (allow bundle) | DIRECT_EXPRESS (1-to-1 exclusive)
+  batchGroupId         String?                             // Links multi-drop corridor batch or student bundled trip
+  externalPickupCode   String?                             // AES-256-GCM encrypted BYOL OTP/QR code from provider app
+  externalPickupSlot   String?                             // External slot label (e.g. "B12") for PASSTHROUGH_BYOL
+  externalDropoffCode  String?                             // AES-256-GCM encrypted BYOL destination OTP/QR code
+  externalDropoffSlot  String?                             // External destination slot label for PASSTHROUGH_BYOL
+  lockerFeeVnd         Int         @default(0)             // Transparent third-party locker fee or PUDO counter commission
+  platformFeeVnd       Int         @default(0)             // Transparent UniWay platform & protection fee
+  stipendPaidVnd       Int         @default(0)             // Travel/wait stipend (e.g. 5,000đ) paid on emergency locker/merchant release
+  privacyScrubbedAt    DateTime?                           // Timestamp when sensitive contact/chat details were scrubbed post-completion
+  // Reverse Logistics (Return via Smart Locker)
+  isReturn             Boolean     @default(false)
+  parentOrderId        String?
+  returnReason         String?
+  // Proxy Pickup Authorization (One-time 6-digit proxy OTP)
+  proxyOtp             String?
+  proxyRecipientName   String?
+  proxyAuthorizedAt    DateTime?
+  proxyUsedAt          DateTime?
+  // Backup SLA Courier Dispatch
+  backupAssigned       Boolean     @default(false)
+  backupCourierName    String?
+  backupAssignedAt     DateTime?
+
+  transitMode          String      // METRO | BUS
+  recommendedLine      String      // e.g. "Metro 2A", "Metro 3", "Buýt 26", "Tiếp sức 2 chặng..."
+  stationCount         Int         @default(4)
+  itemTitle            String
+  itemCategory         String      // BOOKS_DOCS | ELECTRONICS_ACC | FASHION | COSMETICS | GIFT_OTHER
+  weightKg             Float       // Strictly <= 2.0 kg
+  lengthCm             Int         // Strictly <= 35 cm
+  widthCm              Int         // Strictly <= 25 cm
+  heightCm             Int         // Strictly <= 15 cm
+  sizeCm               String      // Formatted e.g. "30 × 20 × 12 cm"
+  declaredValueVnd     Int         @default(200000) // Strictly <= 2,000,000 VNĐ
+  protectionTier       String      @default("BASIC") // BASIC (<=500k free) | PLUS (<=2M, 1% fee)
+  protectionFeeVnd     Int         @default(0)
+  invoiceProofUrl      String?
+  packagingConfirmed   Boolean     @default(true)
+  payoutStatus         String      @default("LOCKED") // LOCKED | PENDING_HOLD | RELEASED | RELEASED_DISPUTED | FROZEN
+  payoutReleaseAt      DateTime?   // Auto-release timestamp (+2h for BRONZE/SILVER if no dispute)
+  claimDeadlineAt      DateTime?   // 24h after customer opens locker to confirm or file dispute
+  buyerConfirmedAt     DateTime?
+  escrowSettledAt      DateTime?   // Timestamp when merchant escrow was settled (COMPLETED) or refunded (CANCELLED)
+  fallbackLockerId     String?     // Fallback locker/PUDO assigned during DEST_LOCKER emergency reroute
+  merchantFeeVnd       Int         // Total fee charged to Merchant from escrow
+  motorbikeCompareVnd  Int         // Reference motorbike courier fee (25-35% higher)
+  rewardVnd            Int         // 18000 - 25000 VNĐ transparent reward for Student (or sum of relay legs)
+  isZeroCod            Boolean     @default(true)
+  isInsured            Boolean     @default(true)
+  insurancePolicyNo    String
+  prohibitedChecked    Boolean     @default(true)
+  extraTimeMin         Int         @default(6) // 5-7 min total handling at both lockers
+  peakLevel            String      @default("OFF_PEAK") // PEAK | OFF_PEAK
+  crowdLevel           Int         @default(2) // 1..5
+  co2SavedKg           Float       @default(0.42)
+  sealCode             String
+  sealPhotoUrl         String?
+  sealVerifiedAt       DateTime?
+  qrPickupCode         String
+  otpPickup            String
+  qrDropoffCode        String
+  otpDropoff           String
+  recipientName        String
+  recipientPhoneMasked String
+  recipientPhoneLast4  String      @default("0000") // Last 4 digits for recipient verification when opening via trackingCode
+  recipientOtp         String
+  recipientPickupToken String      @unique
+  status               String      @default("DEPOSITED_ORIGIN")
+  // CREATED | DEPOSITED_ORIGIN | MATCHED | PICKED_UP | IN_TRANSIT | REROUTING_FALLBACK | DROPPED_OFF_DEST | COMPLETED | REJECTED_AT_PICKUP | INCIDENT | CANCELLED
+  depositedAt          DateTime?
+  matchedAt            DateTime?
+  pickedUpAt           DateTime?
+  droppedOffAt         DateTime?
+  completedAt          DateTime?
+  // Live Shipment Control Tower tracking & automatic GPS geofencing
+  currentLat           Float?
+  currentLng           Float?
+  currentLocationLabel String?
+  lastGpsAt            DateTime?
+  gpsAccuracyM         Float?
+  gpsSpeedKmh          Float?
+  gpsActive            Boolean     @default(false)
+  estimatedArrivalAt   DateTime?
+  depositedAtDestAt    DateTime?   // Start timestamp for customer dwell timer at destination locker
+  pickupDeadlineAt     DateTime?   // Default +48h after depositedAtDestAt
+  customerPickedUpAt   DateTime?   // Exact timestamp customer or proxy opened locker
+  pickedUpBy           String?     // RECEIVER | PROXY
+  reminderCount        Int         @default(0)
+  lastRemindedAt       DateTime?
+  createdAt            DateTime    @default(now())
+  updatedAt            DateTime    @updatedAt
+
+  merchant             User                @relation("MerchantOrders", fields: [merchantId], references: [id])
+  student              User?               @relation("StudentOrders", fields: [studentId], references: [id])
+  pickupLocker         SmartLocker         @relation("PickupLocker", fields: [pickupLockerId], references: [id])
+  dropoffLocker        SmartLocker         @relation("DropoffLocker", fields: [dropoffLockerId], references: [id])
+  transferLocker       SmartLocker?        @relation("TransferLocker", fields: [transferLockerId], references: [id])
+  parentOrder          Order?              @relation("ReturnParent", fields: [parentOrderId], references: [id], onDelete: SetNull)
+  returnOrders         Order[]             @relation("ReturnParent")
+  legs                 OrderLeg[]
+  checkpoints          OrderCheckpoint[]
+  trackingEvents       OrderTrackingEvent[]
+  locationPings        OrderLocationPing[]
+  incidentReports      IncidentReport[]
+  walletTransactions   WalletTransaction[]
+  lockerAuditLogs      LockerAuditLog[]
+  messages             OrderMessage[]
+  notifications        Notification[]
+
+  @@index([status])
+  @@index([merchantId])
+  @@index([merchantId, createdAt])
+  @@index([studentId])
+  @@index([studentId, isRelay, payoutStatus, payoutReleaseAt])
+  @@index([pickupLockerId])
+  @@index([dropoffLockerId])
+  @@index([parentOrderId])
+  @@index([transitMode])
+  @@index([isRelay])
+  @@index([isReturn])
+  @@index([serviceTier])
+  @@index([batchGroupId])
+}
+
+model OrderLeg {
+  id              String      @id @default(cuid())
+  orderId         String
+  legNumber       Int         // 1 | 2
+  originLockerId  String
+  destLockerId    String
+  studentId       String?
+  transitMode     String      @default("METRO") // METRO | BUS
+  recommendedLine String      @default("")
+  rewardVnd       Int
+  status          String      @default("WAITING") // WAITING | OPEN | MATCHED | PICKED_UP | IN_TRANSIT | COMPLETED | CANCELLED
+  payoutStatus    String      @default("LOCKED")  // LOCKED | PENDING_HOLD | RELEASED | RELEASED_DISPUTED | FROZEN
+  payoutReleaseAt DateTime?
+  pickupSlotCode  String?
+  dropoffSlotCode String?
+  qrPickupCode    String
+  otpPickup       String
+  qrDropoffCode   String
+  otpDropoff      String
+  matchedAt       DateTime?
+  pickedUpAt      DateTime?
+  droppedOffAt    DateTime?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  order           Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  originLocker    SmartLocker @relation("LegOriginLocker", fields: [originLockerId], references: [id])
+  destLocker      SmartLocker @relation("LegDestLocker", fields: [destLockerId], references: [id])
+  student         User?       @relation(fields: [studentId], references: [id])
+
+  @@unique([orderId, legNumber])
+  @@index([status])
+  @@index([studentId])
+  @@index([studentId, status])
+  @@index([originLockerId])
+  @@index([destLockerId])
+  @@index([payoutStatus, payoutReleaseAt])
+}
+
+model OrderMessage {
+  id         String   @id @default(cuid())
+  orderId    String
+  senderId   String
+  senderRole String   // STUDENT | MERCHANT | ADMIN
+  content    String
+  createdAt  DateTime @default(now())
+
+  order      Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  sender     User     @relation(fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt])
+}
+
+model MerchantWebhookLog {
+  id             String   @id @default(cuid())
+  userId         String
+  orderId        String?
+  event          String   // order.created | order.matched | order.picked_up | order.dropped_off | order.completed | webhook.test
+  targetUrl      String
+  requestPayload String
+  signature      String
+  responseStatus Int?
+  responseBody   String?
+  success        Boolean  @default(false)
+  durationMs     Int      @default(0)
+  createdAt      DateTime @default(now())
+
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+model WalletTransaction {
+  id          String   @id @default(cuid())
+  userId      String
+  orderId     String?
+  type        String   // STUDENT_REWARD | MERCHANT_ESCROW | MERCHANT_TOPUP | DEPOSIT | INSURANCE_PAYOUT | WITHDRAWAL_REQUEST
+  status      String   @default("COMPLETED") // PENDING | COMPLETED | REJECTED
+  bankInfo    String?  // Bank account / MoMo info for student withdrawals
+  amountVnd   Int
+  description String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  order       Order?   @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([userId, createdAt])
+  @@index([orderId])
+  @@index([type, status])
+}
+
+model OrderCheckpoint {
+  id              String   @id @default(cuid())
+  orderId         String
+  stage           String   // MERCHANT_DEPOSIT | STUDENT_PICKUP | STUDENT_DROPOFF | RECEIVER_CLAIM
+  actorId         String?
+  actorRole       String   // MERCHANT | STUDENT | RECIPIENT | ADMIN
+  photoUrl        String
+  conditionStatus String   @default("INTACT") // INTACT | MINOR_DENT | DAMAGED | SEAL_BROKEN | WET
+  note            String?
+  capturedAt      DateTime @default(now())
+
+  order           Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  actor           User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([orderId, stage])
+  @@index([capturedAt])
+}
+
+model OrderTrackingEvent {
+  id           String   @id @default(cuid())
+  orderId      String
+  eventCode    String   // ORDER_CREATED | DEPOSITED_AT_ORIGIN | STUDENT_ASSIGNED | PICKED_UP_ORIGIN | IN_TRANSIT_STATION | ARRIVED_TRANSFER_HUB | DROPPED_AT_DEST | CUSTOMER_REMINDED | CUSTOMER_COLLECTED | RECEIVER_CONFIRMED | OVERDUE_ALERT
+  title        String
+  description  String
+  locationName String
+  slotNumber   String?
+  lat          Float?
+  lng          Float?
+  actorRole    String   // MERCHANT | STUDENT | RECEIVER | PROXY | ADMIN | SYSTEM
+  actorName    String
+  createdAt    DateTime @default(now())
+
+  order        Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt])
+  @@index([eventCode])
+}
+
+model OrderLocationPing {
+  id         String   @id @default(cuid())
+  orderId    String
+  lat        Float
+  lng        Float
+  accuracyM  Float?
+  speedKmh   Float?
+  recordedAt DateTime @default(now())
+
+  order      Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, recordedAt])
+}
+
+model IncidentReport {
+  id                    String    @id @default(cuid())
+  orderId               String
+  reporterId            String?
+  reporterName          String?
+  type                  String    // LOCKER_FAULT | DAMAGED_SEAL | INNER_DAMAGE | WET_BOX | REJECTED_AT_PICKUP | PARCEL_LOST | PROHIBITED_SUSPECT | WEATHER_EMERGENCY | DELAY_TRANSIT
+  description           String
+  sealIntact            Boolean   @default(true) // If true, Student has liability protection under Nguyên đai nguyên kiện
+  insuranceCovered      Boolean   @default(true)
+  faultParty            String?   // MERCHANT_PACKAGING | STUDENT_NEGLIGENCE | STUDENT_TAMPERING | LOCKER_FAULT | FORCE_MAJEURE | RECEIVER_INVALID
+  damagePercent         Int       @default(0)    // 0 | 10 | 20 | 30 | 50 | 100
+  compensationVnd       Int       @default(0)    // Legacy alias kept in sync
+  compensationAmountVnd Int       @default(0)    // Final compensation paid to Merchant from Protection Fund
+  studentDeductionVnd   Int       @default(0)    // 0 for objective/merchant fault; max 50k-100k for minor negligence
+  status                String    @default("OPEN") // OPEN | INVESTIGATING | RESOLVED_INSURED | REJECTED
+  resolutionNote        String?
+  resolutionSummary     String?
+  resolvedByAdminId     String?
+  resolvedAt            DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  order                 Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  reporter              User?     @relation(fields: [reporterId], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+  @@index([status])
+  @@index([faultParty])
+}
+
+model PaymentOrder {
+  id           String    @id @default(cuid())
+  paymentCode  String    @unique // Short uppercase memo without hyphens, e.g. UW10482
+  userId       String
+  amountVnd    Int
+  status       String    @default("PENDING") // PENDING | PAID | EXPIRED
+  externalTxId String?   @unique // SePay transaction id for webhook idempotency
+  gateway      String?
+  paidAt       DateTime?
+  expiresAt    DateTime
+  createdAt    DateTime  @default(now())
+
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@index([expiresAt])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  title     String
+  message   String
+  type      String   // DEPOSIT_PAID | ORDER_MATCHED | ORDER_DROPPED_DEST | WALLET_REWARD | KYC_DECISION | WITHDRAWAL_DECISION | INCIDENT_UPDATE | SYSTEM
+  orderId   String?
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  order     Order?   @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([userId, isRead, createdAt])
+}
+
+model IdempotencyRecord {
+  id           String   @id @default(cuid())
+  key          String   @unique
+  userId       String
+  route        String
+  statusCode   Int
+  responseBody String
+  createdAt    DateTime @default(now())
+  expiresAt    DateTime
+
+  @@index([expiresAt])
+  @@index([userId, route])
+}
+
+model AiApprovalTask {
+  id                  String    @id @default(cuid())
+  threadId            String    @unique
+  taskType            String    // KYC_REVIEW | WITHDRAWAL_REVIEW | DISPUTE_ARBITRATION
+  targetId            String    // Student User ID | WalletTransaction ID | IncidentReport ID
+  status              String    // AUTO_APPROVED | PENDING_ADMIN | APPROVED | EDITED_APPROVED | REJECTED
+  confidence          Float
+  aiSummary           String
+  proposedActionJson  String
+  evidenceSummaryJson String?
+  decidedByAdminId    String?
+  adminNote           String?
+  createdAt           DateTime  @default(now())
+  decidedAt           DateTime?
+
+  @@index([status, createdAt])
+  @@index([taskType, targetId])
+}
+
+model AiAuditLog {
+  id         String   @id @default(cuid())
+  feature    String   // CHAT_TO_ORDER | POD_VISION | SUPPORT_COPILOT | ADMIN_AUTOMATION
+  modelUsed  String
+  actorId    String?
+  targetId   String?
+  outcome    String
+  confidence Float?
+  latencyMs  Int
+  createdAt  DateTime @default(now())
+
+  @@index([feature, createdAt])
+  @@index([targetId])
+}
+
+// One recent signal per student and route or locker. No identity is returned to riders.
+model TransitPulse {
+  userId String
+  scope String
+  value String
+  reportedAt DateTime @default(now())
+  user User @relation(fields:[userId], references:[id], onDelete:Cascade)
+
+  @@id([userId,scope])
+  @@index([scope,reportedAt])
+}
