@@ -1,13 +1,14 @@
 // UniWay - Commercial Urban Crowdshipping & Smart Locker Platform (Hanoi)
-// Local: SQLite (zero-config). Production (Supabase/Neon/Vercel): change provider to "postgresql".
+// Production: Supabase PostgreSQL (Supavisor transaction pooler in DATABASE_URL, session pooler in DIRECT_URL).
 
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "sqlite"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 model User {

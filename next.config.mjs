@@ -1,7 +1,14 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  // Keep production builds separate from the running Windows dev server and its open trace file.
-  distDir: process.env.NODE_ENV === "production" ? ".next-production" : ".next",
+  // Keep Windows local production builds separate from a running dev server,
+  // while using the standard `.next` output directory on Vercel / Linux CI.
+  distDir:
+    process.env.NODE_ENV === "production" &&
+    process.platform === "win32" &&
+    !process.env.VERCEL &&
+    !process.env.CI
+      ? ".next-production"
+      : ".next",
   images: {
     unoptimized: true,
   },

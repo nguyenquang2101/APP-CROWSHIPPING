@@ -1,11 +1,9 @@
-import { ownerTag } from "@/lib/storage";
+import { ownerTag, readUploadedImage } from "@/lib/storage";
 export const runtime = "nodejs";
 import { NextResponse } from "next/server";
-import fs from "fs/promises";
 import path from "path";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
-import { LOCAL_UPLOAD_ROOT } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -151,14 +149,11 @@ export async function GET(request: Request, { params }: { params: { segments: st
       );
     }
 
-    const absoluteTarget = path.resolve(LOCAL_UPLOAD_ROOT, category, filename);
-    const normalizedRoot = path.resolve(LOCAL_UPLOAD_ROOT) + path.sep;
-    if (!absoluteTarget.startsWith(normalizedRoot)) {
-      return NextResponse.json({ error: "Truy cập bị từ chối" }, { status: 403 });
+    const fileBuffer = await readUploadedImage(category, filename);
+    if (!fileBuffer) {
+      return NextResponse.json({ error: "Không tìm thấy tệp ảnh" }, { status: 404 });
     }
-
-    const fileBuffer = await fs.readFile(absoluteTarget);
-    return new NextResponse(fileBuffer, {
+    return new NextResponse(new Uint8Array(fileBuffer), {
       status: 200,
       headers: {
         "Content-Type": contentType,

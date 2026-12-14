@@ -1,6 +1,5 @@
-import fs from "fs/promises";
 import path from "path";
-import { LOCAL_UPLOAD_ROOT } from "@/lib/storage";
+import { readUploadedImage } from "@/lib/storage";
 
 export interface LoadedBase64Image {
   mimeType: "image/jpeg" | "image/png" | "image/webp";
@@ -74,13 +73,9 @@ export async function resolveImageForGeminiVision(input: {
     const mimeType = EXT_TO_MIME[ext];
     if (!mimeType) return null;
 
-    const absoluteTarget = path.resolve(LOCAL_UPLOAD_ROOT, category, filename);
-    const normalizedRoot = path.resolve(LOCAL_UPLOAD_ROOT) + path.sep;
-    if (!absoluteTarget.startsWith(normalizedRoot)) return null;
-
     try {
-      const buf = await fs.readFile(absoluteTarget);
-      if (buf.byteLength === 0 || buf.byteLength > MAX_BASE64_BYTES) return null;
+      const buf = await readUploadedImage(category, filename);
+      if (!buf || buf.byteLength === 0 || buf.byteLength > MAX_BASE64_BYTES) return null;
       return {
         mimeType,
         data: buf.toString("base64"),

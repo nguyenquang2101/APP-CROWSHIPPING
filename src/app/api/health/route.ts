@@ -44,7 +44,7 @@ export async function GET() {
     return NextResponse.json({
       status: "ok",
       app: "UniWay — Giao hàng tiện chuyến xanh cùng xe buýt & Metro Hà Nội",
-      database: "SQLite (Prisma ORM · PostgreSQL-ready)",
+      database: "PostgreSQL (Supabase · Prisma ORM)",
       stats: {
         metro2aStations: metro2aCount,
         metro3CommercialStations: metro3ActiveCount,

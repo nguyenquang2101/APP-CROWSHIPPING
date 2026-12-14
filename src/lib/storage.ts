@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import fs from "fs/promises";
 import path from "path";
+import { get as getBlob, put as putBlob } from "@vercel/blob";
 
 export const MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 export const ALLOWED_IMAGE_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
@@ -30,6 +31,7 @@ export interface UploadResult {
 export interface StorageProvider {
   readonly name: "local" | "cloud";
   save(params: { buffer: Buffer; key: string; mimeType: AllowedImageMime }): Promise<UploadResult>;
+  read(key: string): Promise<Buffer | null>;
 }
 
 export class StorageValidationError extends Error {
@@ -43,11 +45,13 @@ export class StorageValidationError extends Error {
 
 export const LOCAL_UPLOAD_ROOT = path.join(process.cwd(), "storage", "uploads");
 
+function normalizeKey(key: string): string {
+  return key.replace(/\\/g, "/").replace(/^\/+/, "");
+}
+
 /**
  * Local filesystem provider for development & single-node staging.
  * Files are saved outside public/ and streamed safely through GET /api/uploads/[...segments].
- * At cloud deployment time, swap getStorageProvider() to an S3/R2/Supabase Storage implementation
- * without modifying any UI component or business API.
  */
 class LocalStorageProvider implements StorageProvider {
   readonly name = "local" as const;
@@ -57,7 +61,8 @@ class LocalStorageProvider implements StorageProvider {
     key: string;
     mimeType: AllowedImageMime;
   }): Promise<UploadResult> {
-    const absoluteTarget = path.resolve(LOCAL_UPLOAD_ROOT, params.key);
+    const cleanKey = normalizeKey(params.key);
+    const absoluteTarget = path.resolve(LOCAL_UPLOAD_ROOT, cleanKey);
     const normalizedRoot = path.resolve(LOCAL_UPLOAD_ROOT) + path.sep;
     if (!absoluteTarget.startsWith(normalizedRoot)) {
       throw new StorageValidationError("Đường dẫn lưu trữ không hợp lệ", 400);
@@ -67,12 +72,144 @@ class LocalStorageProvider implements StorageProvider {
     await fs.writeFile(absoluteTarget, params.buffer);
 
     return {
-      url: `/api/uploads/${params.key.replace(/\\/g, "/")}`,
-      key: params.key.replace(/\\/g, "/"),
+      url: `/api/uploads/${cleanKey}`,
+      key: cleanKey,
       mimeType: params.mimeType,
       sizeBytes: params.buffer.byteLength,
       provider: "local",
     };
+  }
+
+  async read(key: string): Promise<Buffer | null> {
+    const cleanKey = normalizeKey(key);
+    const absoluteTarget = path.resolve(LOCAL_UPLOAD_ROOT, cleanKey);
+    const normalizedRoot = path.resolve(LOCAL_UPLOAD_ROOT) + path.sep;
+    if (!absoluteTarget.startsWith(normalizedRoot)) {
+      return null;
+    }
+    try {
+      return await fs.readFile(absoluteTarget);
+    } catch {
+      return null;
+    }
+  }
+}
+
+/**
+ * Private Vercel Blob storage provider for Vercel serverless deployments.
+ * All files remain private in the Blob store and are delivered exclusively through
+ * our RBAC/IDOR-protected `/api/uploads/[...segments]` route.
+ */
+class VercelBlobStorageProvider implements StorageProvider {
+  readonly name = "cloud" as const;
+
+  async save(params: {
+    buffer: Buffer;
+    key: string;
+    mimeType: AllowedImageMime;
+  }): Promise<UploadResult> {
+    const cleanKey = normalizeKey(params.key);
+    await putBlob(cleanKey, params.buffer, {
+      access: "private",
+      contentType: params.mimeType,
+      addRandomSuffix: false,
+      allowOverwrite: true,
+    });
+
+    return {
+      url: `/api/uploads/${cleanKey}`,
+      key: cleanKey,
+      mimeType: params.mimeType,
+      sizeBytes: params.buffer.byteLength,
+      provider: "cloud",
+    };
+  }
+
+  async read(key: string): Promise<Buffer | null> {
+    const cleanKey = normalizeKey(key);
+    try {
+      const result = await getBlob(cleanKey, { access: "private" });
+      if (!result || result.statusCode !== 200 || !result.stream) {
+        return null;
+      }
+      const ab = await new Response(result.stream).arrayBuffer();
+      return Buffer.from(ab);
+    } catch {
+      return null;
+    }
+  }
+}
+
+/**
+ * Private Supabase Storage provider via official REST API (zero extra SDK needed).
+ */
+class SupabaseStorageProvider implements StorageProvider {
+  readonly name = "cloud" as const;
+  private readonly baseUrl: string;
+  private readonly serviceRoleKey: string;
+  private readonly bucket: string;
+
+  constructor(baseUrl: string, serviceRoleKey: string, bucket: string) {
+    this.baseUrl = baseUrl.replace(/\/+$/, "");
+    this.serviceRoleKey = serviceRoleKey;
+    this.bucket = bucket;
+  }
+
+  async save(params: {
+    buffer: Buffer;
+    key: string;
+    mimeType: AllowedImageMime;
+  }): Promise<UploadResult> {
+    const cleanKey = normalizeKey(params.key);
+    const endpoint = `${this.baseUrl}/storage/v1/object/${encodeURIComponent(this.bucket)}/${cleanKey
+      .split("/")
+      .map(encodeURIComponent)
+      .join("/")}`;
+
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${this.serviceRoleKey}`,
+        apikey: this.serviceRoleKey,
+        "Content-Type": params.mimeType,
+        "x-upsert": "true",
+      },
+      body: new Uint8Array(params.buffer),
+    });
+
+    if (!res.ok) {
+      throw new StorageValidationError("Không thể lưu ảnh lên Supabase Storage", 502);
+    }
+
+    return {
+      url: `/api/uploads/${cleanKey}`,
+      key: cleanKey,
+      mimeType: params.mimeType,
+      sizeBytes: params.buffer.byteLength,
+      provider: "cloud",
+    };
+  }
+
+  async read(key: string): Promise<Buffer | null> {
+    const cleanKey = normalizeKey(key);
+    const endpoint = `${this.baseUrl}/storage/v1/object/authenticated/${encodeURIComponent(this.bucket)}/${cleanKey
+      .split("/")
+      .map(encodeURIComponent)
+      .join("/")}`;
+
+    try {
+      const res = await fetch(endpoint, {
+        headers: {
+          Authorization: `Bearer ${this.serviceRoleKey}`,
+          apikey: this.serviceRoleKey,
+        },
+        cache: "no-store",
+      });
+      if (!res.ok) return null;
+      return Buffer.from(await res.arrayBuffer());
+    } catch {
+      return null;
+    }
   }
 }
 
@@ -80,10 +217,47 @@ let activeProvider: StorageProvider | null = null;
 
 export function getStorageProvider(): StorageProvider {
   if (!activeProvider) {
-    // Future deployment switch: if (process.env.STORAGE_PROVIDER === "supabase" | "s3") ...
-    activeProvider = new LocalStorageProvider();
+    const mode = (process.env.STORAGE_PROVIDER || "").trim().toLowerCase();
+    const hasVercelBlob = Boolean(
+      process.env.BLOB_READ_WRITE_TOKEN?.trim() || process.env.BLOB_STORE_ID?.trim(),
+    );
+    const supabaseUrl = process.env.SUPABASE_URL?.trim() || "";
+    const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || "";
+    const supabaseBucket = process.env.SUPABASE_STORAGE_BUCKET?.trim() || "uniway-uploads";
+
+    if (mode === "vercel-blob" || (!mode && hasVercelBlob)) {
+      activeProvider = new VercelBlobStorageProvider();
+    } else if (
+      (mode === "supabase" || !mode) &&
+      supabaseUrl.length > 0 &&
+      supabaseServiceKey.length > 0
+    ) {
+      activeProvider = new SupabaseStorageProvider(supabaseUrl, supabaseServiceKey, supabaseBucket);
+    } else {
+      activeProvider = new LocalStorageProvider();
+    }
   }
   return activeProvider;
+}
+
+export async function readUploadedImage(category: string, filename: string): Promise<Buffer | null> {
+  if (
+    !/^[a-z0-9-]+$/i.test(category) ||
+    !/^[a-zA-Z0-9._-]+$/.test(filename) ||
+    filename.includes("..")
+  ) {
+    return null;
+  }
+  const key = `${category}/${filename}`;
+  const provider = getStorageProvider();
+  const found = await provider.read(key);
+  if (found) return found;
+
+  // Graceful fallback to local disk if file was uploaded during local staging
+  if (provider.name !== "local") {
+    return new LocalStorageProvider().read(key);
+  }
+  return null;
 }
 
 function matchesImageMagicBytes(buf: Buffer, mimeType: AllowedImageMime): boolean {
