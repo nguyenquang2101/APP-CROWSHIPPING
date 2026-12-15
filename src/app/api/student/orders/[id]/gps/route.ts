@@ -105,8 +105,13 @@ export async function POST(request: Request, { params }: { params: { id: string 
       orderBy: [{ type: "asc" }, { stationOrder: "asc" }],
     });
 
+    const fallbackLocker =
+      order.status === "REROUTING_FALLBACK" && order.fallbackLockerId
+        ? (allActiveLockers.find((l) => l.id === order.fallbackLockerId) ?? null)
+        : null;
+
     const effectivePickup = activeLeg?.originLocker ?? order.pickupLocker;
-    const effectiveDest = activeLeg?.destLocker ?? order.dropoffLocker;
+    const effectiveDest = fallbackLocker ?? activeLeg?.destLocker ?? order.dropoffLocker;
     const effectiveMode = activeLeg?.transitMode ?? order.transitMode;
 
     const routeStops = buildStationRoute({

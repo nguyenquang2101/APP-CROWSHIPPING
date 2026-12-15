@@ -32,7 +32,9 @@ export async function POST(request: Request, { params }: { params: { id: string 
         pickupLocker: true,
         dropoffLocker: true,
         transferLocker: true,
-        legs: true,
+        legs: {
+          include: { originLocker: true, destLocker: true },
+        },
       },
     });
 
@@ -78,10 +80,17 @@ export async function POST(request: Request, { params }: { params: { id: string 
       orderBy: [{ type: "asc" }, { stationOrder: "asc" }],
     });
 
+    const fallbackLocker =
+      order.status === "REROUTING_FALLBACK" && order.fallbackLockerId
+        ? (allLockers.find((l) => l.id === order.fallbackLockerId) ?? null)
+        : null;
+    const effectivePickup = activeLeg?.originLocker ?? order.pickupLocker;
+    const effectiveDest = fallbackLocker ?? activeLeg?.destLocker ?? order.dropoffLocker;
+
     const route = buildStationRoute({
-      pickupLocker: order.pickupLocker,
-      dropoffLocker: order.dropoffLocker,
-      transferLocker: order.transferLocker,
+      pickupLocker: effectivePickup,
+      dropoffLocker: effectiveDest,
+      transferLocker: activeLeg ? null : order.transferLocker,
       allLockers,
       currentLat: station.lat,
       currentLng: station.lng,
@@ -132,7 +141,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
           title: `Đang đi qua ${station.shortName} (${station.code})`,
           description:
             parsed.data.note ||
-            `${modeLabel} vừa qua ${station.name}. Còn khoảng ${remainingStops} ga/trạm tới ${order.dropoffLocker.shortName} (ETA ~${etaMinutes} phút).`,
+            `${modeLabel} vừa qua ${station.name}. Còn khoảng ${remainingStops} ga/trạm tới ${effectiveDest.shortName} (ETA ~${etaMinutes} phút).`,
           locationName: station.name,
           lat: station.lat,
           lng: station.lng,

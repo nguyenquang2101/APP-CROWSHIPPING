@@ -62,13 +62,16 @@ function getScheduleBoost(
 ): { bonus: number; label: string | null } {
   const daysRaw = (route.daysOfWeek || "").toUpperCase();
   const slotRaw = (route.scheduleSlot || "").trim();
-  const todayToken = WEEKDAY_TOKENS[now.getDay()];
+  // Convert to Vietnam time (UTC+7) so Vercel UTC servers match Hanoi schedules accurately
+  const vnNow = new Date(now.getTime() + 7 * 3600 * 1000);
+  const vnDay = vnNow.getUTCDay();
+  const todayToken = WEEKDAY_TOKENS[vnDay];
 
   const matchesDay =
     daysRaw.includes(todayToken) ||
     daysRaw.includes("HÀNG NGÀY") ||
     daysRaw.includes("T2-CN") ||
-    (daysRaw.includes("T2-T6") && now.getDay() >= 1 && now.getDay() <= 5);
+    (daysRaw.includes("T2-T6") && vnDay >= 1 && vnDay <= 5);
 
   if (!matchesDay) {
     return { bonus: 0, label: null };
@@ -79,7 +82,7 @@ function getScheduleBoost(
   if (match) {
     const startMin = parseInt(match[1], 10) * 60 + parseInt(match[2], 10);
     const endMin = parseInt(match[3], 10) * 60 + parseInt(match[4], 10);
-    const nowMin = now.getHours() * 60 + now.getMinutes();
+    const nowMin = vnNow.getUTCHours() * 60 + vnNow.getUTCMinutes();
 
     if (nowMin >= startMin - 60 && nowMin <= endMin + 30) {
       return {

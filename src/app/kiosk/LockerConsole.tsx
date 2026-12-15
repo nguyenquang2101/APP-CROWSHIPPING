@@ -20,6 +20,9 @@ import {
   Leaf,
   RefreshCw,
   ArrowLeft,
+  Camera,
+  KeyRound,
+  Store,
 } from "lucide-react";
 
 interface KioskSlot {
@@ -96,6 +99,10 @@ function KioskSimulatorInner() {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<KioskResult | null>(null);
   const [openedSlotHighlight, setOpenedSlotHighlight] = useState<string | null>(null);
+  const [checkpointPhotoUrl, setCheckpointPhotoUrl] = useState<string>("");
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [byolDropoffSlot, setByolDropoffSlot] = useState("");
+  const [byolDropoffCode, setByolDropoffCode] = useState("");
 
   const doorRef = React.useRef<HTMLButtonElement>(null);
   const [detail, setDetail] = useState<{ code: string; size: string; state: string } | null>(null);
@@ -111,16 +118,23 @@ function KioskSimulatorInner() {
       const res = await fetch("/api/lockers?slots=true&orders=true&activeOnly=true", {
         cache: "no-store",
       });
+      if (!res.ok) {
+        setError("Không thể tải danh sách trạm tủ khóa. Vui lòng thử làm mới.");
+        return;
+      }
       const data = await res.json();
       const list: KioskLocker[] = data.lockers ?? [];
       setLockers(list);
-      if (list.length > 0 && !list.some((l) => l.code === selectedCode)) {
-        setSelectedCode(list[0].code);
-      }
+      setSelectedCode((prev) => {
+        if (list.length === 0) return prev;
+        return list.some((l) => l.code === prev) ? prev : list[0].code;
+      });
+    } catch {
+      setError("Mất kết nối khi tải danh sách trạm tủ khóa.");
     } finally {
       setLoading(false);
     }
-  }, [selectedCode]);
+  }, []);
 
   useEffect(() => {
     loadLockers();
@@ -132,14 +146,52 @@ function KioskSimulatorInner() {
   );
 
   const counter = currentLocker?.integrationMode === "PUDO_COUNTER";
+  const isByolStation = currentLocker?.integrationMode === "PASSTHROUGH_BYOL";
+  const needsPhoto = actionType === "DEPOSIT_ORIGIN" || actionType === "STUDENT_DROPOFF";
+  const needsByolDropoff = actionType === "STUDENT_DROPOFF" && isByolStation;
   const atCounter = counter || !!result?.openedSlotCode?.startsWith("QUAY-");
+
+  async function handleKioskPhotoUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingPhoto(true);
+    setError(null);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("category", "checkpoints");
+      const res = await fetch("/api/uploads", { method: "POST", body: fd });
+      const json = await res.json();
+      if (res.ok && json.url) {
+        setCheckpointPhotoUrl(json.url);
+      } else {
+        setError(json.error || "Không thể tải ảnh bằng chứng lên.");
+      }
+    } catch {
+      setError("Lỗi kết nối khi tải ảnh lên.");
+    } finally {
+      setUploadingPhoto(false);
+    }
+  }
 
   async function submitKioskCommand(overrideCode?: string, overrideMode?: ActionType) {
     if (!currentLocker || submitting) return;
+    if (counter) {
+      setError("Điểm này là Quầy ký gửi PUDO — vui lòng bàn giao trực tiếp tại Cổng Quầy PUDO (/pudo).");
+      return;
+    }
     const finalCode = (overrideCode ?? codeInput).trim();
     const finalMode = overrideMode ?? actionType;
     if (!finalCode) {
       setError("Vui lòng nhập mã OTP 6 số hoặc bấm Quét QR đơn đang chờ bên cạnh");
+      return;
+    }
+    if (
+      finalMode === "STUDENT_DROPOFF" &&
+      isByolStation &&
+      (!byolDropoffSlot.trim() || byolDropoffCode.trim().length < 4)
+    ) {
+      setError("Trạm tủ đối tác thuê ngoài cần nhập Số ngăn tủ và Mã mở tủ (≥ 4 ký tự) trước khi xác nhận trả hàng.");
       return;
     }
 
@@ -155,6 +207,13 @@ function KioskSimulatorInner() {
           lockerCode: currentLocker.code,
           actionType: finalMode,
           codeInput: finalCode,
+          ...(checkpointPhotoUrl ? { checkpointPhotoUrl } : {}),
+          ...(finalMode === "STUDENT_DROPOFF" && isByolStation
+            ? {
+                externalDropoffSlot: byolDropoffSlot.trim().toUpperCase(),
+                externalDropoffCode: byolDropoffCode.trim(),
+              }
+            : {}),
         }),
       });
       const data = await res.json();
@@ -167,6 +226,9 @@ function KioskSimulatorInner() {
       if (!counter && data.openedSlotCode && !data.openedSlotCode.startsWith("QUAY-"))
         setOpenedSlotHighlight(data.openedSlotCode);
       setCodeInput("");
+      setCheckpointPhotoUrl("");
+      setByolDropoffSlot("");
+      setByolDropoffCode("");
       await loadLockers();
     } catch {
       setError("Không thể kết nối với tủ");
@@ -421,16 +483,91 @@ function KioskSimulatorInner() {
                   </div>
                 </div>
 
-                <Button
-                  type="button"
-                  size="lg"
-                  disabled={submitting}
-                  onClick={() => submitKioskCommand()}
-                  className="w-full h-12 text-sm font-bold"
-                >
-                  <LockOpen className="h-4 w-4" />
-                  {submitting ? "Đang kiểm tra…" : counter ? "Xác nhận tại quầy" : "Mở ngăn tủ ngay"}
-                </Button>
+                {needsPhoto && !counter && (
+                  <div className="rounded-xl border border-emerald-200 bg-brand-soft/60 p-3 space-y-2 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold text-foreground flex items-center gap-1.5">
+                        <Camera className="h-4 w-4 text-brand" />
+                        {actionType === "DEPOSIT_ORIGIN"
+                          ? "Ảnh Mốc 1 (Kiện + tem trong tủ đi)"
+                          : "Ảnh Mốc 3 (Kiện đặt trong tủ đích)"}
+                      </span>
+                      <label className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-brand px-3 py-1.5 font-bold text-white cursor-pointer hover:bg-brand-hover">
+                        <Camera className="h-3.5 w-3.5" />
+                        {uploadingPhoto
+                          ? "Đang tải..."
+                          : checkpointPhotoUrl
+                            ? "Đổi ảnh"
+                            : "Chụp / Tải ảnh"}
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          capture="environment"
+                          onChange={(e) => void handleKioskPhotoUpload(e)}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+                    {checkpointPhotoUrl && (
+                      <div className="flex items-center gap-2 rounded-lg bg-white border border-emerald-200 p-2">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={checkpointPhotoUrl}
+                          alt="Ảnh bằng chứng tủ khóa"
+                          className="h-10 w-14 rounded object-cover border border-border"
+                        />
+                        <span className="text-xs font-semibold text-brand">
+                          Đã đính kèm ảnh bằng chứng hợp lệ
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {needsByolDropoff && (
+                  <div className="rounded-xl border border-amber-300 bg-[#FFFBEB] p-3 space-y-2 text-xs">
+                    <p className="font-bold text-[#B45309] flex items-center gap-1.5">
+                      <KeyRound className="h-4 w-4 shrink-0" />
+                      Tủ đối tác thuê ngoài — Nhập số ngăn &amp; mã mở tủ đích
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={byolDropoffSlot}
+                        onChange={(e) => setByolDropoffSlot(e.target.value)}
+                        placeholder="Số ngăn (VD: B12)"
+                        className="h-10 rounded-lg border border-amber-300 bg-white px-2.5 font-mono uppercase text-xs"
+                      />
+                      <input
+                        type="text"
+                        value={byolDropoffCode}
+                        onChange={(e) => setByolDropoffCode(e.target.value)}
+                        placeholder="Mã mở tủ (≥ 4 ký tự)"
+                        className="h-10 rounded-lg border border-amber-300 bg-white px-2.5 font-mono text-xs"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {counter ? (
+                  <Button asChild size="lg" className="w-full h-12 text-sm font-bold">
+                    <Link href="/pudo">
+                      <Store className="h-4 w-4" />
+                      Chuyển sang Cổng Quầy PUDO (/pudo)
+                    </Link>
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    size="lg"
+                    disabled={submitting || uploadingPhoto}
+                    onClick={() => submitKioskCommand()}
+                    className="w-full h-12 text-sm font-bold"
+                  >
+                    <LockOpen className="h-4 w-4" />
+                    {submitting ? "Đang kiểm tra…" : "Mở ngăn tủ ngay"}
+                  </Button>
+                )}
 
                 {error && (
                   <div

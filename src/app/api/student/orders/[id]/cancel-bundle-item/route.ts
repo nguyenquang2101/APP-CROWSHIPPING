@@ -4,7 +4,11 @@ import { prisma } from "@/lib/prisma";
 import { requireRole } from "@/lib/auth";
 import { HttpError } from "@/lib/http-error";
 import { sendNotification } from "@/lib/notify";
-import { assertOrderTransition, StateTransitionError } from "@/lib/order-state-machine";
+import {
+  assertLegTransition,
+  assertOrderTransition,
+  StateTransitionError,
+} from "@/lib/order-state-machine";
 import { settleMerchantEscrow } from "@/lib/escrow";
 
 export interface RecalculatedStop {
@@ -35,6 +39,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
         include: {
           pickupLocker: true,
           dropoffLocker: true,
+          legs: { include: { originLocker: true }, orderBy: { legNumber: "asc" } },
         },
       });
 
@@ -42,7 +47,12 @@ export async function POST(request: Request, { params }: { params: { id: string 
         throw new HttpError(404, "Không tìm thấy đơn hàng.");
       }
 
-      if (user.role === "STUDENT" && order.studentId !== user.id) {
+      const matchedRelayLeg =
+        user.role === "STUDENT" && order.isRelay
+          ? order.legs.find((l) => l.studentId === user.id && l.status === "MATCHED")
+          : null;
+
+      if (user.role === "STUDENT" && order.studentId !== user.id && !matchedRelayLeg) {
         throw new HttpError(403, "Bạn không phải sinh viên đang nhận đơn này.");
       }
       if (user.role === "MERCHANT" && order.merchantId !== user.id) {
@@ -50,65 +60,95 @@ export async function POST(request: Request, { params }: { params: { id: string 
       }
 
       const isMerchantOrAdminCancel = user.role === "MERCHANT" || user.role === "ADMIN";
-
-      // Students can only release MATCHED orders before pickup;
-      // Merchants/Admins can cancel pre-pickup orders (CREATED | DEPOSITED_ORIGIN | MATCHED) with full escrow refund + slot release!
-      if (!isMerchantOrAdminCancel && order.status !== "MATCHED") {
-        throw new HttpError(
-          409,
-          "Chỉ có thể gỡ đơn khỏi chuỗi ghép khi chưa mở tủ lấy hàng (trạng thái Đã nhận).",
-        );
-      }
-
-      if (
-        isMerchantOrAdminCancel &&
-        !["CREATED", "DEPOSITED_ORIGIN", "MATCHED"].includes(order.status)
-      ) {
-        throw new HttpError(409, "Chỉ có thể hủy đơn khi hàng chưa được sinh viên lấy khỏi tủ đi.");
-      }
-
-      const targetStatus = isMerchantOrAdminCancel ? "CANCELLED" : "DEPOSITED_ORIGIN";
-      assertOrderTransition(order.status, targetStatus, "CANCEL_BUNDLE_ITEM");
-
-      const affectedStudentId = order.studentId;
-
-      const updated = await tx.order.updateMany({
-        where: { id: order.id, status: order.status },
-        data: isMerchantOrAdminCancel
-          ? {
-              status: "CANCELLED",
-              studentId: null,
-              batchGroupId: null,
-            }
-          : {
-              status: "DEPOSITED_ORIGIN",
-              studentId: null,
-              matchedAt: null,
-            },
-      });
-
-      if (updated.count === 0) {
-        throw new HttpError(409, "Trạng thái đơn hàng vừa thay đổi, vui lòng tải lại.");
-      }
-
-      // Cancel relay legs & refund Merchant Escrow + release held LockerSlot atomically!
+      const affectedStudentId = matchedRelayLeg ? user.id : order.studentId;
       let refundedVnd = 0;
       let releasedSlots = 0;
-      if (isMerchantOrAdminCancel) {
-        if (order.isRelay) {
-          await tx.orderLeg.updateMany({
-            where: { orderId: order.id, status: { not: "COMPLETED" } },
-            data: { status: "CANCELLED", studentId: null },
+      let eventLocker = order.pickupLocker;
+      let eventSlotCode = order.pickupSlotCode;
+
+      if (!isMerchantOrAdminCancel && order.isRelay) {
+        // Student releasing Relay Leg 1 or Leg 2 before physical pickup (0 penalty)
+        if (!matchedRelayLeg) {
+          throw new HttpError(
+            409,
+            "Chỉ có thể gỡ chặng tiếp sức khi chưa mở tủ lấy hàng (trạng thái Đã nhận).",
+          );
+        }
+        assertLegTransition(matchedRelayLeg.status, "OPEN", "CANCEL_BUNDLE_RELAY_LEG");
+
+        const legReleased = await tx.orderLeg.updateMany({
+          where: { id: matchedRelayLeg.id, studentId: user.id, status: "MATCHED" },
+          data: { status: "OPEN", studentId: null, matchedAt: null },
+        });
+        if (legReleased.count === 0) {
+          throw new HttpError(409, "Trạng thái chặng tiếp sức vừa thay đổi, vui lòng tải lại.");
+        }
+
+        if (matchedRelayLeg.legNumber === 1) {
+          assertOrderTransition(order.status, "DEPOSITED_ORIGIN", "CANCEL_BUNDLE_RELAY_LEG1");
+          await tx.order.updateMany({
+            where: { id: order.id, status: "MATCHED" },
+            data: { status: "DEPOSITED_ORIGIN", studentId: null, matchedAt: null },
           });
         }
-        const escrowResult = await settleMerchantEscrow(
-          tx,
-          order.id,
-          "REFUND",
-          `Hoàn 100% tiền tạm giữ đơn hủy ${order.trackingCode} (${reason})`,
-        );
-        refundedVnd = escrowResult.settled ? escrowResult.amountVnd : 0;
-        releasedSlots = escrowResult.releasedSlots;
+        eventLocker = matchedRelayLeg.originLocker;
+        eventSlotCode = matchedRelayLeg.pickupSlotCode;
+      } else {
+        // Students can only release MATCHED orders before pickup;
+        // Merchants/Admins can cancel pre-pickup orders (CREATED | DEPOSITED_ORIGIN | MATCHED) with full escrow refund + slot release!
+        if (!isMerchantOrAdminCancel && order.status !== "MATCHED") {
+          throw new HttpError(
+            409,
+            "Chỉ có thể gỡ đơn khỏi chuỗi ghép khi chưa mở tủ lấy hàng (trạng thái Đã nhận).",
+          );
+        }
+
+        if (
+          isMerchantOrAdminCancel &&
+          !["CREATED", "DEPOSITED_ORIGIN", "MATCHED"].includes(order.status)
+        ) {
+          throw new HttpError(409, "Chỉ có thể hủy đơn khi hàng chưa được sinh viên lấy khỏi tủ đi.");
+        }
+
+        const targetStatus = isMerchantOrAdminCancel ? "CANCELLED" : "DEPOSITED_ORIGIN";
+        assertOrderTransition(order.status, targetStatus, "CANCEL_BUNDLE_ITEM");
+
+        const updated = await tx.order.updateMany({
+          where: { id: order.id, status: order.status },
+          data: isMerchantOrAdminCancel
+            ? {
+                status: "CANCELLED",
+                studentId: null,
+                batchGroupId: null,
+              }
+            : {
+                status: "DEPOSITED_ORIGIN",
+                studentId: null,
+                matchedAt: null,
+              },
+        });
+
+        if (updated.count === 0) {
+          throw new HttpError(409, "Trạng thái đơn hàng vừa thay đổi, vui lòng tải lại.");
+        }
+
+        // Cancel relay legs & refund Merchant Escrow + release held LockerSlot atomically!
+        if (isMerchantOrAdminCancel) {
+          if (order.isRelay) {
+            await tx.orderLeg.updateMany({
+              where: { orderId: order.id, status: { not: "COMPLETED" } },
+              data: { status: "CANCELLED", studentId: null },
+            });
+          }
+          const escrowResult = await settleMerchantEscrow(
+            tx,
+            order.id,
+            "REFUND",
+            `Hoàn 100% tiền tạm giữ đơn hủy ${order.trackingCode} (${reason})`,
+          );
+          refundedVnd = escrowResult.settled ? escrowResult.amountVnd : 0;
+          releasedSlots = escrowResult.releasedSlots;
+        }
       }
 
       await tx.orderTrackingEvent.create({
@@ -117,12 +157,14 @@ export async function POST(request: Request, { params }: { params: { id: string 
           eventCode: isMerchantOrAdminCancel ? "ORDER_CANCELLED" : "ORDER_RELEASED_TO_FEED",
           title: isMerchantOrAdminCancel
             ? "Đơn hàng đã bị hủy — hoàn tiền tạm giữ & tự tính lại lộ trình"
-            : "Sinh viên nhả đơn trước khi lấy tủ (0 phạt) — tự động tính lại lộ trình",
+            : matchedRelayLeg
+              ? `Sinh viên nhả Chặng ${matchedRelayLeg.legNumber}/2 trước khi lấy tủ (0 phạt)`
+              : "Sinh viên nhả đơn trước khi lấy tủ (0 phạt) — tự động tính lại lộ trình",
           description: reason,
-          locationName: order.pickupLocker.name,
-          slotNumber: order.pickupSlotCode,
-          lat: order.pickupLocker.lat,
-          lng: order.pickupLocker.lng,
+          locationName: eventLocker.name,
+          slotNumber: eventSlotCode,
+          lat: eventLocker.lat,
+          lng: eventLocker.lng,
           actorRole: user.role,
           actorName: user.fullName,
         },
@@ -167,9 +209,18 @@ export async function POST(request: Request, { params }: { params: { id: string 
         });
       }
 
+      // Respect actual travel direction along Metro line (ascending vs descending stationOrder)
+      const directionDelta = remainingOrders.reduce((acc, rem) => {
+        if (rem.pickupLocker.stationOrder != null && rem.dropoffLocker.stationOrder != null) {
+          return acc + (rem.dropoffLocker.stationOrder - rem.pickupLocker.stationOrder);
+        }
+        return acc;
+      }, 0);
+      const sortDir = directionDelta < 0 ? -1 : 1;
+
       rawStops.sort((a, b) => {
         if (a.action !== b.action) return a.action === "PICKUP" ? -1 : 1;
-        return a.stationOrder - b.stationOrder;
+        return (a.stationOrder - b.stationOrder) * sortDir;
       });
 
       const recalculatedRoute: RecalculatedStop[] = rawStops.map((s, idx) => ({

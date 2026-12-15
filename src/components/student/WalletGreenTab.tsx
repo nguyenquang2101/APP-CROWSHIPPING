@@ -49,7 +49,9 @@ export function WalletGreenTab({ data, onWithdrawSuccess }: WalletGreenTabProps)
 
   const [withdrawOpen, setWithdrawOpen] = useState(false);
   const [amountVnd, setAmountVnd] = useState("100000");
-  const [bankInfo, setBankInfo] = useState("MB Bank · 0984521000 · NGUYEN MINH QUAN");
+  const [bankInfo, setBankInfo] = useState(
+    user.isDemoAccount ? "MB Bank · 0984521000 · NGUYEN MINH QUAN" : ""
+  );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -73,6 +75,8 @@ export function WalletGreenTab({ data, onWithdrawSuccess }: WalletGreenTabProps)
       }
       setWithdrawOpen(false);
       await onWithdrawSuccess(json.message);
+    } catch {
+      setError("Mất kết nối mạng khi gửi yêu cầu rút tiền. Vui lòng thử lại.");
     } finally {
       setSubmitting(false);
     }

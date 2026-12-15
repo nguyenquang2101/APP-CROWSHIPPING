@@ -390,7 +390,7 @@ export default function LiveShipmentMapInner({
 
   return (
     <div
-      className={`relative w-full ${heightClass} rounded-xl overflow-hidden border border-border bg-slate-100`}
+      className={`relative isolate w-full ${heightClass} rounded-xl overflow-hidden border border-border bg-slate-100`}
     >
       <MapContainer
         fadeAnimation={!window.matchMedia("(prefers-reduced-motion: reduce)").matches}
@@ -534,7 +534,7 @@ export default function LiveShipmentMapInner({
       </MapContainer>
 
       {/* Compact Legend */}
-      <div className="absolute bottom-2.5 left-2.5 z-[400] rounded-lg bg-white/95 backdrop-blur border border-border px-2.5 py-1.5 text-xs flex flex-wrap items-center gap-x-3 gap-y-1">
+      <div className="absolute bottom-6 left-2.5 z-[400] max-w-[calc(100%-20px)] rounded-lg bg-white/95 backdrop-blur border border-border px-2.5 py-1.5 text-xs flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="flex items-center gap-1.5 font-medium text-foreground">
           <span className="h-1.5 w-4 rounded-full bg-brand inline-block" />
           Chặng đã đi (GPS)

@@ -5,14 +5,41 @@ import { Workspace } from "@/components/Workspace";
 import type { LucideIcon } from "lucide-react";
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { LiveTrackingDashboard } from "@/components/LiveTrackingDashboard";
-import { AdminBusinessTab } from "@/components/admin/AdminBusinessTab";
-import { AdminLockersTab } from "@/components/admin/AdminLockersTab";
-import { AdminStudentsWalletTab } from "@/components/admin/AdminStudentsWalletTab";
-import { AdminIncidentsTab } from "@/components/admin/AdminIncidentsTab";
-import { AdminPartnersTab } from "@/components/admin/AdminPartnersTab";
-import { AdminAiCenterTab } from "@/components/admin/AdminAiCenterTab";
 import type { AdminOverviewData } from "@/components/admin/types";
+
+const AdminTabSkeleton = () => (
+  <div className="space-y-3 py-4">
+    <div className="h-24 rounded-2xl bg-secondary animate-pulse" />
+    <div className="h-72 rounded-2xl bg-secondary animate-pulse" />
+  </div>
+);
+
+const AdminBusinessTab = dynamic(
+  () => import("@/components/admin/AdminBusinessTab").then((m) => m.AdminBusinessTab),
+  { loading: AdminTabSkeleton }
+);
+const AdminLockersTab = dynamic(
+  () => import("@/components/admin/AdminLockersTab").then((m) => m.AdminLockersTab),
+  { loading: AdminTabSkeleton }
+);
+const AdminStudentsWalletTab = dynamic(
+  () => import("@/components/admin/AdminStudentsWalletTab").then((m) => m.AdminStudentsWalletTab),
+  { loading: AdminTabSkeleton }
+);
+const AdminIncidentsTab = dynamic(
+  () => import("@/components/admin/AdminIncidentsTab").then((m) => m.AdminIncidentsTab),
+  { loading: AdminTabSkeleton }
+);
+const AdminPartnersTab = dynamic(
+  () => import("@/components/admin/AdminPartnersTab").then((m) => m.AdminPartnersTab),
+  { loading: AdminTabSkeleton }
+);
+const AdminAiCenterTab = dynamic(
+  () => import("@/components/admin/AdminAiCenterTab").then((m) => m.AdminAiCenterTab),
+  { loading: AdminTabSkeleton }
+);
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import {
@@ -69,12 +96,20 @@ export default function AdminWorkspace({ initialAccess }: { initialAccess: boole
 
   async function handleDemoAdmin() {
     setLoading(true);
-    await fetch("/api/auth/demo-switch", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ role: "ADMIN" }),
-    });
-    await loadOverview();
+    try {
+      const res = await fetch("/api/auth/demo-switch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role: "ADMIN" }),
+      });
+      if (!res.ok) {
+        setLoading(false);
+        return;
+      }
+      await loadOverview();
+    } catch {
+      setLoading(false);
+    }
   }
 
   if (loading) {

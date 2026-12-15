@@ -3,7 +3,7 @@ import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { getSepayWebhookSecret } from "@/lib/vietqr";
+import { getSepayWebhookSecret, getVietQrConfig } from "@/lib/vietqr";
 import { sendNotification } from "@/lib/notify";
 
 export const dynamic = "force-dynamic";
@@ -92,6 +92,16 @@ export async function POST(request: Request) {
     // Only reconcile incoming bank transfers
     const transferType = String(payload.transferType ?? "").toLowerCase();
     if (transferType !== "in") {
+      return NextResponse.json({ success: true }, { status: 200 });
+    }
+
+    // Verify destination bank account matches our configured receiving account (when provided)
+    const configuredAccount = getVietQrConfig().accountNo.replace(/\D/g, "");
+    const payloadAccount = String(payload.accountNumber ?? "").replace(/\D/g, "");
+    if (configuredAccount && payloadAccount && payloadAccount !== configuredAccount) {
+      console.warn(
+        `[sepay-webhook] Account number mismatch: received ${payloadAccount}, expected ${configuredAccount}`
+      );
       return NextResponse.json({ success: true }, { status: 200 });
     }
 

@@ -33,6 +33,17 @@ interface LiveGpsTripCardProps {
 
 const SHOW_DEMO_SIMULATOR = process.env.NEXT_PUBLIC_ENABLE_DEMO_LOGIN !== "false";
 
+function GpsUpdatedAgo({ lastGpsAt }: { lastGpsAt?: string | null }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => {
+      if (!document.hidden) setNow(Date.now());
+    }, 5000);
+    return () => clearInterval(t);
+  }, []);
+  return <>{formatTimeAgoVi(lastGpsAt, now)}</>;
+}
+
 export function LiveGpsTripCard({
   order,
   isOffline = false,
@@ -41,9 +52,13 @@ export function LiveGpsTripCard({
   onOpenDropoffQr,
   onRefresh,
 }: LiveGpsTripCardProps) {
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const [simOpen, setSimOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
+
+  const effectiveDropoff =
+    order.status === "REROUTING_FALLBACK" && order.fallbackLocker
+      ? order.fallbackLocker
+      : order.dropoffLocker;
 
   const gps = useOrderGpsTracker({
     orderId: order.id,
@@ -58,17 +73,11 @@ export function LiveGpsTripCard({
     },
   });
 
-  // Live 1-second clock for "Vừa cập nhật X giây trước"
-  useEffect(() => {
-    const t = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
-
   if (!gps.isTrackableStatus) return null;
 
   const nearestText = gps.nearestStation
     ? `Gần nhất: ${gps.nearestStation.shortName} (cách ${gps.nearestStation.distanceM}m)`
-    : gps.currentLocationLabel || `Đang hướng tới ${order.dropoffLocker.shortName}`;
+    : gps.currentLocationLabel || `Đang hướng tới ${effectiveDropoff.shortName}`;
 
   const etaClock = gps.estimatedArrivalAt
     ? new Date(gps.estimatedArrivalAt).toLocaleTimeString("vi-VN", {
@@ -85,7 +94,7 @@ export function LiveGpsTripCard({
           <div className="space-y-0.5">
             <p className="text-sm font-bold text-brand flex items-center gap-2">
               <MapPin className="h-5 w-5 shrink-0" strokeWidth={1.85} />
-              <span>Sắp đến {order.dropoffLocker.shortName}</span>
+              <span>Sắp đến {effectiveDropoff.shortName}</span>
             </p>
             <p className="text-xs text-foreground">
               Còn khoảng <strong>{gps.destDistanceM ?? 0} m</strong>. Bạn có thể mở sẵn mã QR gửi
@@ -206,7 +215,7 @@ export function LiveGpsTripCard({
           {/* Nearest Station + Last Updated Time + ETA */}
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground bg-background border border-border rounded-lg px-3.5 py-2.5">
             <span className="font-medium text-foreground">
-              {nearestText} • {formatTimeAgoVi(gps.lastGpsAt, nowMs)}
+              {nearestText} • <GpsUpdatedAgo lastGpsAt={gps.lastGpsAt} />
             </span>
             {etaClock && (
               <span className="font-semibold text-brand">Dự kiến đến điểm trả lúc {etaClock}</span>
@@ -274,7 +283,7 @@ export function LiveGpsTripCard({
                 Tự động gửi tọa độ chạy dọc tuyến từ{" "}
                 <strong className="text-foreground">{order.pickupLocker.shortName}</strong> qua các
                 ga trung gian tới{" "}
-                <strong className="text-foreground">{order.dropoffLocker.shortName}</strong> để bạn
+                <strong className="text-foreground">{effectiveDropoff.shortName}</strong> để bạn
                 xem thử hành trình trên bản đồ.
               </p>
 

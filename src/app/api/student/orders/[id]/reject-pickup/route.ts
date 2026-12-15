@@ -11,6 +11,7 @@ import {
   StateTransitionError,
 } from "@/lib/order-state-machine";
 import { shouldReservePhysicalSlot } from "@/lib/escrow";
+import { studentOrder } from "@/lib/order-privacy";
 
 export const dynamic = "force-dynamic";
 
@@ -124,7 +125,13 @@ export async function POST(request: Request, { params }: { params: { id: string 
         }
 
         await tx.smartLocker.updateMany({
-          where: { id: effectiveOriginLocker.id, availableSlots: { gte: 1 } },
+          where: {
+            id: effectiveOriginLocker.id,
+            availableSlots: { gte: 1 },
+            ...(targetSlot.size === "S"
+              ? { smallSlotsAvail: { gt: 0 } }
+              : { mediumSlotsAvail: { gt: 0 } }),
+          },
           data: {
             availableSlots: { decrement: 1 },
             ...(targetSlot.size === "S"
@@ -239,7 +246,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
     ]);
 
     return NextResponse.json({
-      order: rejected.updatedOrder,
+      order: studentOrder(rejected.updatedOrder, false),
       redepositedSlotCode: rejected.redepositedSlotCode,
       message: rejected.alreadyTookOutOfSlot
         ? `Đã đặt trả kiện an toàn vào ngăn ${rejected.redepositedSlotCode}, lưu Ảnh Mốc 2 và từ chối đơn miễn phí (0 trừ điểm uy tín)!`

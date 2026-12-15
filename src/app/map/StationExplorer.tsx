@@ -24,10 +24,17 @@ export default function StationExplorer() {
   const [selectedCode, setSelectedCode] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch("/api/lockers", { cache: "no-store" })
-      .then((r) => r.json())
-      .then((d) => setLockers(d.lockers ?? []))
-      .finally(() => setLoading(false));
+    const ctrl = new AbortController();
+    fetch("/api/lockers", { cache: "no-store", signal: ctrl.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!ctrl.signal.aborted && d?.lockers) setLockers(d.lockers);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoading(false);
+      });
+    return () => ctrl.abort();
   }, []);
 
   const filteredList = useMemo(() => {

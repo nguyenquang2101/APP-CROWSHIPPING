@@ -47,6 +47,7 @@ export async function GET() {
           },
         },
         orderBy: { createdAt: "desc" },
+        take: 200,
       }),
       prisma.user.findMany({
         where: { role: "STUDENT" },
@@ -70,6 +71,7 @@ export async function GET() {
           createdAt: true,
         },
         orderBy: [{ verificationStatus: "asc" }, { createdAt: "desc" }],
+        take: 200,
       }),
       prisma.walletTransaction.findMany({
         where: { type: "WITHDRAWAL_REQUEST" },
@@ -86,6 +88,7 @@ export async function GET() {
           },
         },
         orderBy: [{ status: "asc" }, { createdAt: "desc" }],
+        take: 100,
       }),
       prisma.incidentReport.findMany({
         include: {
@@ -119,6 +122,7 @@ export async function GET() {
           reporter: { select: { fullName: true, role: true, email: true } },
         },
         orderBy: { createdAt: "desc" },
+        take: 100,
       }),
       prisma.lockerAuditLog.findMany({
         include: {
@@ -159,19 +163,20 @@ export async function GET() {
     // Map orderId -> trackingCode so locker slot matrix shows exact order inside occupied slots
     const orderMap = new Map(orders.map((o) => [o.id, o]));
 
-    // Business KPIs
+    // Business KPIs (net UniWay platform & protection fee — excludes pass-through locker/PUDO fees!)
     const validOrders = orders.filter((o) => o.status !== "CANCELLED");
     const totalOrders = validOrders.length;
-    const platformRevenueVnd = validOrders.reduce(
-      (sum, o) => sum + Math.max(0, o.merchantFeeVnd - o.rewardVnd),
-      0
-    );
+    const netPlatformFee = (o: (typeof validOrders)[number]) =>
+      o.platformFeeVnd > 0 || o.protectionFeeVnd > 0
+        ? o.platformFeeVnd + o.protectionFeeVnd
+        : Math.max(0, o.merchantFeeVnd - o.rewardVnd - o.lockerFeeVnd);
+    const platformRevenueVnd = validOrders.reduce((sum, o) => sum + netPlatformFee(o), 0);
     const paidOrders = validOrders.filter((o) =>
       ["DROPPED_OFF_DEST", "COMPLETED"].includes(o.status)
     );
     const totalStudentRewardsVnd = paidOrders.reduce((sum, o) => sum + o.rewardVnd, 0);
     const matchedOrDone = validOrders.filter((o) =>
-      ["MATCHED", "PICKED_UP", "IN_TRANSIT", "DROPPED_OFF_DEST", "COMPLETED", "INCIDENT"].includes(
+      ["MATCHED", "PICKED_UP", "IN_TRANSIT", "REROUTING_FALLBACK", "DROPPED_OFF_DEST", "COMPLETED", "INCIDENT"].includes(
         o.status
       )
     );
@@ -196,38 +201,58 @@ export async function GET() {
             : "METRO_3"
           : "BUS";
       buckets[key].orders += 1;
-      buckets[key].revenueVnd += Math.max(0, o.merchantFeeVnd - o.rewardVnd);
+      buckets[key].revenueVnd += netPlatformFee(o);
       buckets[key].co2Kg = Number((buckets[key].co2Kg + o.co2SavedKg).toFixed(2));
     }
 
     const lineBreakdown = [buckets.METRO_2A, buckets.METRO_3, buckets.BUS];
 
-    // Overdue Parcel Alerts (> 24h sitting in Smart Locker) & SLA Unmatched Alerts (> 2h waiting)
+    // Overdue Parcel Alerts (> 24h sitting in Smart Locker) & SLA Unmatched Alerts (> 2h waiting, including Relay Leg 2!)
     const now = Date.now();
     const slaThresholdMs = 2 * 3600 * 1000; // 2 hours
     const slaAlerts = orders
       .filter((o) => {
-        if (o.status !== "DEPOSITED_ORIGIN" || o.studentId || o.backupAssigned) return false;
-        const refMs = new Date(o.depositedAt ?? o.createdAt).getTime();
-        return now - refMs >= slaThresholdMs;
+        if (o.backupAssigned) return false;
+        if (o.status === "DEPOSITED_ORIGIN" && !o.studentId) {
+          const refMs = new Date(o.depositedAt ?? o.createdAt).getTime();
+          return now - refMs >= slaThresholdMs;
+        }
+        if (o.isRelay && o.status === "IN_TRANSIT") {
+          const leg2 = o.legs.find((l) => l.legNumber === 2 && l.status === "OPEN");
+          if (leg2) {
+            const leg1Done = o.legs.find((l) => l.legNumber === 1)?.droppedOffAt;
+            const refMs = new Date(leg1Done ?? o.updatedAt).getTime();
+            return now - refMs >= slaThresholdMs;
+          }
+        }
+        return false;
       })
       .map((o) => {
-        const refMs = new Date(o.depositedAt ?? o.createdAt).getTime();
+        const leg2Open =
+          o.isRelay && o.status === "IN_TRANSIT"
+            ? o.legs.find((l) => l.legNumber === 2 && l.status === "OPEN")
+            : null;
+        const leg1Done = o.legs.find((l) => l.legNumber === 1)?.droppedOffAt;
+        const refMs = leg2Open
+          ? new Date(leg1Done ?? o.updatedAt).getTime()
+          : new Date(o.depositedAt ?? o.createdAt).getTime();
         const waitingMinutes = Math.max(120, Math.round((now - refMs) / 60000));
         return {
           id: o.id,
-          trackingCode: o.trackingCode,
+          trackingCode: leg2Open ? `${o.trackingCode} (Chặng 2)` : o.trackingCode,
           itemTitle: o.itemTitle,
-          pickupLockerCode: o.pickupLocker.code,
-          pickupLockerName: o.pickupLocker.shortName,
+          pickupLockerCode:
+            leg2Open && o.transferLocker ? o.transferLocker.code : o.pickupLocker.code,
+          pickupLockerName:
+            leg2Open && o.transferLocker ? o.transferLocker.shortName : o.pickupLocker.shortName,
           dropoffLockerCode: o.dropoffLocker.code,
           dropoffLockerName: o.dropoffLocker.shortName,
-          pickupSlotCode: o.pickupSlotCode,
+          pickupSlotCode: leg2Open ? o.transferSlotCode : o.pickupSlotCode,
           isRelay: o.isRelay,
           isReturn: o.isReturn,
           weightKg: o.weightKg,
-          rewardVnd: o.rewardVnd,
-          recommendedLine: o.recommendedLine,
+          rewardVnd: leg2Open ? leg2Open.rewardVnd : o.rewardVnd,
+          recommendedLine: leg2Open ? leg2Open.recommendedLine : o.recommendedLine,
           waitingMinutes,
         };
       })

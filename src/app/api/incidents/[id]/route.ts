@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { requireRole } from "@/lib/auth";
 import { HttpError } from "@/lib/http-error";
 import { sendNotification } from "@/lib/notify";
+import { settleMerchantEscrow } from "@/lib/escrow";
 import {
   calculateDisputeOutcome,
   computeNextTrustTier,
@@ -24,6 +25,7 @@ const arbitrateSchema = z.object({
   ]),
   damagePercent: z.number().int().min(0).max(100).default(0),
   resolutionSummary: z.string().trim().min(5).max(800).optional(),
+  orderAction: z.enum(["AUTO", "CANCEL_REFUND", "REQUEUE_ORIGIN"]).optional().default("AUTO"),
 });
 
 export async function PATCH(
@@ -291,6 +293,63 @@ export async function PATCH(
             });
           }
         }
+      }
+
+      // 3. Unblock stuck pre-completion INCIDENT / REJECTED_AT_PICKUP orders so escrow & slots are never trapped!
+      let nextOrderStatus: string | null = null;
+      if (ord.completedAt) {
+        nextOrderStatus = "COMPLETED";
+      } else if (ord.droppedOffAt) {
+        nextOrderStatus = "DROPPED_OFF_DEST";
+      } else if (ord.status === "INCIDENT" || ord.status === "REJECTED_AT_PICKUP") {
+        if (parsed.data.orderAction === "REQUEUE_ORIGIN") {
+          nextOrderStatus = "DEPOSITED_ORIGIN";
+          await tx.order.update({
+            where: { id: ord.id },
+            data: {
+              status: "DEPOSITED_ORIGIN",
+              studentId: null,
+              matchedAt: null,
+              payoutStatus: "LOCKED",
+            },
+          });
+          if (ord.isRelay) {
+            await tx.orderLeg.updateMany({
+              where: { orderId: ord.id, status: { in: ["WAITING", "MATCHED"] } },
+              data: { status: "OPEN", studentId: null, matchedAt: null },
+            });
+          }
+        } else {
+          // Default safe exit for aborted pre-delivery INCIDENT / REJECTED_AT_PICKUP: cancel, refund escrow & release held slots
+          nextOrderStatus = "CANCELLED";
+          await tx.order.update({
+            where: { id: ord.id },
+            data: {
+              status: "CANCELLED",
+              studentId: null,
+              gpsActive: false,
+            },
+          });
+          if (ord.isRelay) {
+            await tx.orderLeg.updateMany({
+              where: { orderId: ord.id, status: { not: "COMPLETED" } },
+              data: { status: "CANCELLED", studentId: null },
+            });
+          }
+          await settleMerchantEscrow(
+            tx,
+            ord.id,
+            "REFUND",
+            `Hoàn 100% tiền tạm giữ sau đóng sự cố đơn ${ord.trackingCode} (${FAULT_PARTY_LABELS[faultParty].label})`,
+          );
+        }
+      }
+
+      if (nextOrderStatus === "COMPLETED" || nextOrderStatus === "DROPPED_OFF_DEST") {
+        await tx.order.update({
+          where: { id: ord.id },
+          data: { status: nextOrderStatus },
+        });
       }
 
       const finalIncident = await tx.incidentReport.findUniqueOrThrow({

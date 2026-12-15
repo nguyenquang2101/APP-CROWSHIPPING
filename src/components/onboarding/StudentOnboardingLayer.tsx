@@ -64,7 +64,24 @@ export function StudentOnboardingLayer({
     if (!hydrated || !userId) return;
     if (!progress.welcomed && !progress.completedTours.includes("student-first-trip")) {
       const t = window.setTimeout(() => setWelcomeOpen(true), 350);
-      return () => window.clearTimeout(t);
+      // Close welcome / victory modals with Escape key
+  useEffect(() => {
+    if (!welcomeOpen && !badgeCelebrationOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (welcomeOpen) {
+        markWelcomed();
+        setWelcomeOpen(false);
+      }
+      if (badgeCelebrationOpen) {
+        setBadgeCelebrationOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [welcomeOpen, badgeCelebrationOpen, markWelcomed]);
+
+  return () => window.clearTimeout(t);
     }
   }, [hydrated, userId, progress.welcomed, progress.completedTours]);
 
@@ -285,7 +302,24 @@ export function StudentOnboardingLayer({
 
   // Destroy active tour ONLY when the Student page unmounts cleanly
   useEffect(() => {
-    return () => {
+    // Close welcome / victory modals with Escape key
+  useEffect(() => {
+    if (!welcomeOpen && !badgeCelebrationOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (welcomeOpen) {
+        markWelcomed();
+        setWelcomeOpen(false);
+      }
+      if (badgeCelebrationOpen) {
+        setBadgeCelebrationOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [welcomeOpen, badgeCelebrationOpen, markWelcomed]);
+
+  return () => {
       window.clearTimeout(launchTimer.current);
       driverRef.current?.destroy();
       driverRef.current = null;
@@ -379,7 +413,24 @@ export function StudentOnboardingLayer({
     checklistRef.current = cl;
     cl.show();
 
-    return () => {
+    // Close welcome / victory modals with Escape key
+  useEffect(() => {
+    if (!welcomeOpen && !badgeCelebrationOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (welcomeOpen) {
+        markWelcomed();
+        setWelcomeOpen(false);
+      }
+      if (badgeCelebrationOpen) {
+        setBadgeCelebrationOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [welcomeOpen, badgeCelebrationOpen, markWelcomed]);
+
+  return () => {
       cl.hide();
       checklistRef.current = null;
     };
@@ -463,12 +514,46 @@ export function StudentOnboardingLayer({
       h.show();
     }, 650);
 
-    return () => {
+    // Close welcome / victory modals with Escape key
+  useEffect(() => {
+    if (!welcomeOpen && !badgeCelebrationOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (welcomeOpen) {
+        markWelcomed();
+        setWelcomeOpen(false);
+      }
+      if (badgeCelebrationOpen) {
+        setBadgeCelebrationOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [welcomeOpen, badgeCelebrationOpen, markWelcomed]);
+
+  return () => {
       window.clearTimeout(timer);
       hintsRef.current?.hide();
       hintsRef.current = null;
     };
   }, [hydrated, userId, welcomeOpen, activeTab, progress.dismissedHints, dismissHint, completeMission]);
+
+  // Close welcome / victory modals with Escape key
+  useEffect(() => {
+    if (!welcomeOpen && !badgeCelebrationOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (welcomeOpen) {
+        markWelcomed();
+        setWelcomeOpen(false);
+      }
+      if (badgeCelebrationOpen) {
+        setBadgeCelebrationOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [welcomeOpen, badgeCelebrationOpen, markWelcomed]);
 
   return (
     <>
@@ -489,7 +574,7 @@ export function StudentOnboardingLayer({
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={reduce ? undefined : { opacity: 0, scale: 0.96 }}
               transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
-              className="w-full max-w-md overflow-hidden rounded-3xl border border-emerald-200 bg-white shadow-2xl"
+              className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-3xl border border-emerald-200 bg-white shadow-2xl"
             >
               <div className="uw-canopy-card rounded-none px-6 py-5 relative">
                 <button
@@ -499,7 +584,7 @@ export function StudentOnboardingLayer({
                     setWelcomeOpen(false);
                   }}
                   aria-label="Đóng hộp chào mừng"
-                  className="absolute right-3.5 top-3.5 inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/15 text-emerald-100 hover:bg-white/25"
+                  className="absolute right-3 top-3 inline-flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-emerald-100 hover:bg-white/25"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -575,7 +660,7 @@ export function StudentOnboardingLayer({
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={reduce ? undefined : { opacity: 0, scale: 0.96 }}
               transition={{ duration: 0.26, ease: EASE_OUT_EXPO }}
-              className="w-full max-w-sm overflow-hidden rounded-3xl border border-emerald-200 bg-white shadow-2xl text-center p-6 space-y-4"
+              className="w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-3xl border border-emerald-200 bg-white shadow-2xl text-center p-6 space-y-4"
             >
               <div className="mx-auto h-20 w-20 rounded-2xl overflow-hidden border-2 border-[#BEF264] shadow-md bg-[#0B3B2E]">
                 {/* eslint-disable-next-line @next/next/no-img-element */}

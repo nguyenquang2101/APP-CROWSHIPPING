@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { fromRecipient } from "@/lib/delivery-chat";
 import {
   Bell,
@@ -44,6 +45,7 @@ function getNotifIcon(type: string) {
 }
 
 export function NotificationBell({ userKey }: { userKey: string }) {
+  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -62,15 +64,26 @@ export function NotificationBell({ userKey }: { userKey: string }) {
   }, []);
 
   useEffect(() => {
-    loadNotifications();
-    const timer = setInterval(loadNotifications, 8000);
+    void loadNotifications();
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void loadNotifications();
+      }
+    }, 10000);
     const onRefresh = () => {
       void loadNotifications();
     };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void loadNotifications();
+      }
+    };
     window.addEventListener("uniway:notifications-refresh", onRefresh);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       clearInterval(timer);
       window.removeEventListener("uniway:notifications-refresh", onRefresh);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [loadNotifications, userKey]);
 
@@ -80,10 +93,17 @@ export function NotificationBell({ userKey }: { userKey: string }) {
         setOpen(false);
       }
     }
+    function handleEscape(e: KeyboardEvent) {
+      if (e.key === "Escape") setOpen(false);
+    }
     if (open) {
       document.addEventListener("mousedown", handleOutside);
+      window.addEventListener("keydown", handleEscape);
     }
-    return () => document.removeEventListener("mousedown", handleOutside);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      window.removeEventListener("keydown", handleEscape);
+    };
   }, [open]);
 
   const [saving, setSaving] = useState(false);
@@ -109,10 +129,10 @@ export function NotificationBell({ userKey }: { userKey: string }) {
       if (code) {
         setOpen(false);
         if (item.type === fromRecipient && item.orderId) {
-          location.assign("/student?chat=" + encodeURIComponent(item.orderId));
+          router.push("/student?chat=" + encodeURIComponent(item.orderId));
           return;
         }
-        location.assign(
+        router.push(
           item.type === "ROUTE_MATCH"
             ? "/student?order=" +
                 encodeURIComponent(item.orderId || "") +
@@ -138,7 +158,9 @@ export function NotificationBell({ userKey }: { userKey: string }) {
         }}
         title="Thông báo"
         aria-label="Thông báo"
-        className="relative h-8 w-8 rounded-lg flex items-center justify-center text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-transform"
+        aria-expanded={open}
+        aria-haspopup="true"
+        className="relative h-10 w-10 rounded-lg flex items-center justify-center text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-transform"
       >
         <Bell className="h-4 w-4" />
         {unreadCount > 0 && (

@@ -106,7 +106,7 @@ export function BulkCsvTab({ walletBalance, onBulkCreated }: BulkCsvTabProps) {
     a.href = url;
     a.download = "uniway-bulk-orders-template.csv";
     a.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   async function runDryRun(rows: Record<string, string>[], label: string) {
@@ -276,7 +276,7 @@ export function BulkCsvTab({ walletBalance, onBulkCreated }: BulkCsvTabProps) {
 
                 <div className="flex items-center gap-3">
                   <div className="text-right">
-                    <p className="text-xs text-muted-foreground">Tổng ký quỹ không thu hộ</p>
+                    <p className="text-xs text-slate-300">Tổng tiền tạm giữ không thu hộ</p>
                     <p className="text-lg font-extrabold text-emerald-400">
                       {formatVnd(summary.totalFeeVnd)}
                     </p>

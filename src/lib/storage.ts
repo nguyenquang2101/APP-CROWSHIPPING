@@ -61,6 +61,12 @@ class LocalStorageProvider implements StorageProvider {
     key: string;
     mimeType: AllowedImageMime;
   }): Promise<UploadResult> {
+    if (process.env.VERCEL === "1") {
+      throw new StorageValidationError(
+        "Chưa cấu hình Cloud Storage (Vercel Blob hoặc Supabase Storage) trên môi trường Vercel Production.",
+        503,
+      );
+    }
     const cleanKey = normalizeKey(params.key);
     const absoluteTarget = path.resolve(LOCAL_UPLOAD_ROOT, cleanKey);
     const normalizedRoot = path.resolve(LOCAL_UPLOAD_ROOT) + path.sep;

@@ -97,6 +97,7 @@ interface TrackOrder extends CustodyOrderData {
   }[];
   pickupLocker: MapLocker;
   dropoffLocker: MapLocker;
+  fallbackLocker?: MapLocker | null;
   transferLocker?: MapLocker | null;
   currentLat?: number | null;
   currentLng?: number | null;
@@ -128,7 +129,95 @@ interface TrackOrder extends CustodyOrderData {
   student?: { fullName: string; universityName?: string | null; ratingAvg: number } | null;
 }
 
-export default function ShipmentDetails({ params }: { params: { token: string } }) {
+function Storage48hCountdownBanner({ deadline }: { deadline?: string | null }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => {
+      if (!document.hidden) setNow(Date.now());
+    }, 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  if (!deadline) {
+    return (
+      <div className="rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-sm bg-[#FFFBEB] border-amber-200 text-[#B45309]">
+        <span className="font-semibold flex items-center gap-2">
+          <Timer className="h-4 w-4 shrink-0" strokeWidth={1.85} />
+          Thời hạn giữ tủ miễn phí (48 giờ)
+        </span>
+        <span className="font-mono font-bold">Còn 48 giờ 00 phút</span>
+      </div>
+    );
+  }
+  const diff = new Date(deadline).getTime() - now;
+  const expired = diff <= 0;
+  const h = expired ? 0 : Math.floor(diff / 3600000);
+  const m = expired ? 0 : Math.floor((diff % 3600000) / 60000);
+  const s = expired ? 0 : Math.floor((diff % 60000) / 1000);
+  const urgent = expired || h < 24;
+  const text = expired
+    ? "Đã quá hạn giữ tủ miễn phí 48 giờ"
+    : `Còn ${String(h).padStart(2, "0")}g ${String(m).padStart(2, "0")}p ${String(s).padStart(2, "0")}s`;
+
+  return (
+    <div
+      className={`rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-sm ${
+        urgent
+          ? "bg-[#FEF2F2] border-red-200 text-[#B91C1C]"
+          : "bg-[#FFFBEB] border-amber-200 text-[#B45309]"
+      }`}
+    >
+      <span className="font-semibold flex items-center gap-2">
+        <Timer className="h-4 w-4 shrink-0" strokeWidth={1.85} />
+        Thời hạn giữ tủ miễn phí (48 giờ)
+      </span>
+      <span className="font-mono font-bold">{text}</span>
+    </div>
+  );
+}
+
+function Claim24hCountdownBadge({ deadline }: { deadline?: string | null }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => {
+      if (!document.hidden) setNow(Date.now());
+    }, 1000);
+    return () => clearInterval(t);
+  }, []);
+  const diff = deadline ? Math.max(0, new Date(deadline).getTime() - now) : 24 * 3600000;
+  const h = Math.floor(diff / 3600000);
+  const m = Math.floor((diff % 3600000) / 60000);
+  const s = Math.floor((diff % 60000) / 1000);
+  return (
+    <span className="font-mono text-xs font-semibold bg-[#FFFBEB] border border-amber-200 text-[#B45309] px-2.5 py-1 rounded-full">
+      Còn {`${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`}
+    </span>
+  );
+}
+
+function LiveGpsAgoBadge({ lastGpsAt }: { lastGpsAt?: string | null }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => {
+      if (!document.hidden) setNow(Date.now());
+    }, 5000);
+    return () => clearInterval(t);
+  }, []);
+  return (
+    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand bg-brand-soft border border-emerald-200 px-2.5 py-1 rounded-full">
+      <span className="h-2 w-2 rounded-full bg-brand animate-ping" />
+      <span>GPS trực tiếp • {formatTimeAgoVi(lastGpsAt, now)}</span>
+    </span>
+  );
+}
+
+export default function ShipmentDetails({
+  params,
+  allowDemoPhotos = false,
+}: {
+  params: { token: string };
+  allowDemoPhotos?: boolean;
+}) {
   const [order, setOrder] = useState<TrackOrder | null>(null);
   const [lockers, setLockers] = useState<MapLocker[]>([]);
   const [mapNetworkLockers, setMapNetworkLockers] = useState<LiveMapLockerNode[]>([]);
@@ -146,6 +235,7 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
   const verifiedLast4 = React.useRef("");
   const verifyingPhone = React.useRef(false);
   const loadSequence = React.useRef(0);
+  const phoneVerifyFormRef = React.useRef<HTMLFormElement | null>(null);
   const [phoneVerifyError, setPhoneVerifyError] = useState<string | null>(null);
 
   // Proxy pickup modal state
@@ -169,11 +259,29 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
   const [disputeDesc, setDisputeDesc] = useState("");
   const [disputeBusy, setDisputeBusy] = useState(false);
   const [uploadingM4, setUploadingM4] = useState(false);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [coarseNowMs, setCoarseNowMs] = useState(() => Date.now());
 
   useEffect(() => {
-    const t = setInterval(() => setNowMs(Date.now()), 1000);
+    const t = setInterval(() => {
+      if (!document.hidden) setCoarseNowMs(Date.now());
+    }, 30000);
     return () => clearInterval(t);
+  }, []);
+
+  // Load active lockers once for the return-order selector (not inside 4.5s order polling)
+  useEffect(() => {
+    let active = true;
+    fetch("/api/lockers?activeOnly=true", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((lJson) => {
+        if (active && lJson?.lockers) {
+          setLockers((lJson.lockers as MapLocker[]).filter((l) => l.status === "ACTIVE"));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, []);
 
   const loadOrder = useCallback(
@@ -185,10 +293,10 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
         const effectiveLast4 = overrideLast4 ?? verifiedLast4.current;
         const qs =
           effectiveLast4.length === 4 ? `?last4=${encodeURIComponent(effectiveLast4)}` : "";
-        const [orderRes, lockerRes] = await Promise.all([
-          fetch(`/api/track/${encodeURIComponent(params.token)}${qs}`, { cache: "no-store" }),
-          fetch("/api/lockers", { cache: "no-store" }),
-        ]);
+        const orderRes = await fetch(
+          `/api/track/${encodeURIComponent(params.token)}${qs}`,
+          { cache: "no-store" }
+        );
         const data = await orderRes.json();
         if (sequence !== loadSequence.current) return;
         if (orderRes.status === 429 && overrideLast4) {
@@ -213,10 +321,6 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
           }
           setReturnLockerId((prev) => prev || data.order.dropoffLocker.id);
         }
-        if (lockerRes.ok) {
-          const lJson = await lockerRes.json();
-          setLockers((lJson.lockers ?? []).filter((l: MapLocker) => l.status === "ACTIVE"));
-        }
       } catch {
         if (sequence === loadSequence.current) setError("Lỗi kết nối máy chủ");
       } finally {
@@ -233,8 +337,13 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
     loadOrder();
   }, [loadOrder]);
 
-  // Smart 4.5s live polling (pauses automatically when tab is hidden)
+  const isTerminalOrder =
+    order?.status === "CANCELLED" ||
+    (order?.status === "COMPLETED" && Boolean(order?.buyerConfirmedAt));
+
+  // Smart 4.5s live polling (pauses automatically when tab is hidden or order is terminal)
   useEffect(() => {
+    if (isTerminalOrder) return;
     const onVisibility = () => {
       if (document.visibilityState === "visible") {
         void loadOrder();
@@ -251,7 +360,7 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
       clearInterval(t);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [loadOrder]);
+  }, [loadOrder, isTerminalOrder]);
 
   async function handleInstantRecipientPickup(otpCode?: string | null) {
     if (!order || (!otpCode && !order.recipientOtp)) return;
@@ -413,33 +522,20 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
     }
   }
 
-  function formatCountdown24h(deadline?: string | null): string {
-    if (!deadline) return "24:00:00";
-    const diff = Math.max(0, new Date(deadline).getTime() - nowMs);
-    const h = Math.floor(diff / 3600000);
-    const m = Math.floor((diff % 3600000) / 60000);
-    const s = Math.floor((diff % 60000) / 1000);
-    return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  function getEffectiveDestLocker(o: TrackOrder): MapLocker {
+    return o.status === "REROUTING_FALLBACK" && o.fallbackLocker
+      ? o.fallbackLocker
+      : o.dropoffLocker;
   }
 
-  function formatStorageCountdown48h(deadline?: string | null): {
-    text: string;
+  function isStorageUrgentOrExpired(deadline?: string | null): {
     urgent: boolean;
     expired: boolean;
   } {
-    if (!deadline) return { text: "48 giờ 00 phút", urgent: false, expired: false };
-    const diff = new Date(deadline).getTime() - nowMs;
-    if (diff <= 0) {
-      return { text: "Đã quá hạn giữ tủ miễn phí 48 giờ", urgent: true, expired: true };
-    }
-    const h = Math.floor(diff / 3600000);
-    const m = Math.floor((diff % 3600000) / 60000);
-    const s = Math.floor((diff % 60000) / 1000);
-    return {
-      text: `${String(h).padStart(2, "0")}g ${String(m).padStart(2, "0")}p ${String(s).padStart(2, "0")}s`,
-      urgent: h < 24,
-      expired: false,
-    };
+    if (!deadline) return { urgent: false, expired: false };
+    const diff = new Date(deadline).getTime() - coarseNowMs;
+    if (diff <= 0) return { urgent: true, expired: true };
+    return { urgent: Math.floor(diff / 3600000) < 24, expired: false };
   }
 
   function copyText(key: string, val: string) {
@@ -454,7 +550,7 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
     headline: string;
     subline: string;
   } {
-    const dest = o.dropoffLocker;
+    const dest = getEffectiveDestLocker(o);
     const slot = o.externalDropoffSlot || o.dropoffSlotCode;
     const place = [dest.name, slot && "Ngăn " + slot, dest.address].filter(Boolean).join(" · ");
     if (o.status === "COMPLETED" || o.customerPickedUpAt) {
@@ -472,7 +568,7 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
       };
     }
     if (o.status === "DROPPED_OFF_DEST") {
-      const storage = formatStorageCountdown48h(o.pickupDeadlineAt);
+      const storage = isStorageUrgentOrExpired(o.pickupDeadlineAt);
       return {
         tone: storage.urgent ? "danger" : "warning",
         badge: storage.expired ? "Đã quá hạn · Chưa lấy hàng" : "Chờ khách lấy hàng",
@@ -488,8 +584,11 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
           minute: "2-digit",
         });
       return {
-        tone: "info",
-        badge: "Đang giao · Chưa nhận",
+        tone: o.status === "REROUTING_FALLBACK" ? "warning" : "info",
+        badge:
+          o.status === "REROUTING_FALLBACK"
+            ? "Đang chuyển sang tủ dự phòng"
+            : "Đang giao · Chưa nhận",
         headline: o.currentLocationLabel || "Đang đến " + dest.shortName,
         subline: [o.recommendedLine, dest.name, eta && "Dự kiến đến lúc " + eta]
           .filter(Boolean)
@@ -501,7 +600,7 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
       tone: issue ? "danger" : "neutral",
       badge: issue ? "Cần chú ý" : "Chưa nhận hàng",
       headline: issue
-        ? ORDER_STATUS_LABELS[o.status].label
+        ? (ORDER_STATUS_LABELS[o.status]?.label ?? o.status)
         : o.status === "CREATED"
           ? "Cửa hàng đang chuẩn bị gói hàng"
           : "Hàng ở " + o.pickupLocker.shortName,
@@ -509,26 +608,27 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
     };
   }
 
+  const effectiveDestLocker = order ? getEffectiveDestLocker(order) : null;
   const hideLiveStudentMarker =
     order?.status === "DROPPED_OFF_DEST" || order?.status === "COMPLETED";
 
-  const liveMapOrder = order
+  const liveMapOrder = order && effectiveDestLocker
     ? {
         id: order.id,
         trackingCode: order.trackingCode,
         itemTitle: order.itemTitle,
         status: order.status,
-        pickupState: deriveLivePickupState(order, nowMs),
+        pickupState: deriveLivePickupState(order, coarseNowMs),
         lineBucket: deriveLineBucket({
           transitMode: order.transitMode,
           pickupLocker: { lineCode: order.pickupLocker.lineCode },
-          dropoffLocker: { lineCode: order.dropoffLocker.lineCode },
+          dropoffLocker: { lineCode: effectiveDestLocker.lineCode },
         }),
         currentLat: hideLiveStudentMarker
-          ? order.dropoffLocker.lat
+          ? effectiveDestLocker.lat
           : (order.currentLat ?? order.pickupLocker.lat),
         currentLng: hideLiveStudentMarker
-          ? order.dropoffLocker.lng
+          ? effectiveDestLocker.lng
           : (order.currentLng ?? order.pickupLocker.lng),
         currentLocationLabel: order.currentLocationLabel || `Tại ${order.pickupLocker.shortName}`,
         estimatedArrivalAt: hideLiveStudentMarker ? null : (order.estimatedArrivalAt ?? null),
@@ -551,10 +651,10 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
           lng: order.pickupLocker.lng,
         },
         dropoffLocker: {
-          shortName: order.dropoffLocker.shortName,
-          code: order.dropoffLocker.code,
-          lat: order.dropoffLocker.lat,
-          lng: order.dropoffLocker.lng,
+          shortName: effectiveDestLocker.shortName,
+          code: effectiveDestLocker.code,
+          lat: effectiveDestLocker.lat,
+          lng: effectiveDestLocker.lng,
         },
       }
     : null;
@@ -627,7 +727,8 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
                         {/* Compact origin -> destination route strip */}
                         <div className="rounded-xl bg-background border border-border/80 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                           <span className="font-semibold text-foreground">
-                            {order.pickupLocker.shortName} → {order.dropoffLocker.shortName}
+                            {order.pickupLocker.shortName} →{" "}
+                            {getEffectiveDestLocker(order).shortName}
                           </span>
                           <span className="inline-flex items-center gap-1 font-semibold text-brand">
                             <Leaf className="h-3.5 w-3.5" />-{order.co2SavedKg} kg CO₂
@@ -650,6 +751,7 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
                     <div data-tour="track-otp-section" className="space-y-4 rounded-xl">
                       {!isVerifiedRecipient && (
                         <form
+                          ref={phoneVerifyFormRef}
                           onSubmit={(e) => {
                             e.preventDefault();
                             const digits = phoneLast4Input.replace(/\D/g, "").slice(-4);
@@ -738,32 +840,15 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
                       isVerifiedRecipient &&
                       order.recipientOtp && (
                         <div className="space-y-4 pt-2 border-t border-border">
-                          {(() => {
-                            const storage = formatStorageCountdown48h(order.pickupDeadlineAt);
-                            return (
-                              <div
-                                className={`rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-sm ${
-                                  storage.urgent
-                                    ? "bg-[#FEF2F2] border-red-200 text-[#B91C1C]"
-                                    : "bg-[#FFFBEB] border-amber-200 text-[#B45309]"
-                                }`}
-                              >
-                                <span className="font-semibold flex items-center gap-2">
-                                  <Timer className="h-4 w-4 shrink-0" strokeWidth={1.85} />
-                                  Thời hạn giữ tủ miễn phí (48 giờ)
-                                </span>
-                                <span className="font-mono font-bold">
-                                  {storage.expired ? storage.text : `Còn ${storage.text}`}
-                                </span>
-                              </div>
-                            );
-                          })()}
+                          <Storage48hCountdownBanner deadline={order.pickupDeadlineAt} />
 
                           {(() => {
                             const dropProvider = getProviderMeta(order.dropoffLocker.provider);
                             const dropMode = getIntegrationModeMeta(
                               order.dropoffLocker.integrationMode,
                             );
+                            const isPudoDest =
+                              order.dropoffLocker.integrationMode === "PUDO_COUNTER";
                             const displayCode =
                               order.decryptedExternalDropoffCode || order.recipientOtp || "";
                             const displaySlot =
@@ -785,9 +870,11 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
                                       </span>
                                     </div>
                                     <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
-                                      {order.decryptedExternalDropoffCode
-                                        ? `Mã mở tủ thuê ngoài (${dropProvider.shortBadge}) · Ngăn ${displaySlot}`
-                                        : `Mã OTP 6 số mở ngăn ${displaySlot}`}
+                                      {isPudoDest
+                                        ? "Mã OTP 6 số đọc cho nhân viên quầy nhận hàng"
+                                        : order.decryptedExternalDropoffCode
+                                          ? `Mã mở tủ thuê ngoài (${dropProvider.shortBadge}) · Ngăn ${displaySlot}`
+                                          : `Mã OTP 6 số mở ngăn ${displaySlot}`}
                                     </p>
                                     <p className="text-3xl font-mono font-bold tracking-[0.18em] text-brand">
                                       {displayCode}
@@ -806,8 +893,9 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
                                   <div className="flex flex-col items-center justify-center bg-white rounded-xl border border-border p-3.5">
                                     <QRCodeSVG value={displayCode} size={126} level="M" />
                                     <p className="text-xs text-muted-foreground mt-2 text-center">
-                                      Đưa mã QR vào máy quét tại {dropProvider.shortBadge} (
-                                      {order.dropoffLocker.shortName})
+                                      {isPudoDest
+                                        ? `Đọc mã OTP hoặc đưa mã QR này cho nhân viên tại ${order.dropoffLocker.shortName}`
+                                        : `Đưa mã QR vào máy quét tại ${dropProvider.shortBadge} (${order.dropoffLocker.shortName})`}
                                     </p>
                                   </div>
                                 </div>
@@ -817,7 +905,7 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
                                   <div className="px-3.5 py-2 bg-background border-b border-border flex items-center justify-between gap-2">
                                     <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
                                       <MapPin className="h-4 w-4 text-brand" strokeWidth={1.85} />
-                                      Ảnh vị trí &amp; lối vào tủ nhận hàng (
+                                      Ảnh vị trí &amp; lối vào điểm nhận hàng (
                                       {order.dropoffLocker.shortName})
                                     </span>
                                     <span className="text-xs font-semibold text-brand bg-brand-soft px-2 py-0.5 rounded-full">
@@ -837,7 +925,7 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
                                     <div className="sm:col-span-3 space-y-1.5 text-xs">
                                       <p className="font-semibold text-foreground leading-snug">
                                         {order.dropoffLocker.walkingHint ||
-                                          `Tủ đặt tại ${order.dropoffLocker.name}, cách lối ra khoảng 20m.`}
+                                          `Điểm nhận đặt tại ${order.dropoffLocker.name}, cách lối ra khoảng 20m.`}
                                       </p>
                                       <p className="text-muted-foreground whitespace-pre-line leading-relaxed">
                                         {order.dropoffLocker.providerInstructions ||
@@ -850,27 +938,46 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
                             );
                           })()}
 
-                          <div className="flex flex-col sm:flex-row gap-2.5">
-                            <Button
-                              size="lg"
-                              disabled={unlocking}
-                              onClick={() => void handleInstantRecipientPickup(order.recipientOtp)}
-                              className="flex-1"
-                            >
-                              <LockOpen className="h-5 w-5" strokeWidth={1.85} />
-                              <span>
-                                {unlocking ? "Đang mở ngăn tủ..." : "Mở ngăn tủ nhận hàng ngay"}
-                              </span>
-                            </Button>
-                            <Button asChild size="lg" variant="outline">
-                              <Link
-                                href={`/kiosk?locker=${order.dropoffLocker.code}&mode=RECIPIENT_PICKUP&code=${order.recipientOtp}`}
+                          {order.dropoffLocker.integrationMode === "PUDO_COUNTER" ? (
+                            <div className="rounded-xl bg-brand-soft border border-emerald-200 p-4 text-sm text-brand space-y-1">
+                              <p className="font-semibold flex items-center gap-2">
+                                <MapPin className="h-4 w-4 shrink-0" strokeWidth={1.85} />
+                                Nhận hàng trực tiếp tại Quầy Ký Gửi ({order.dropoffLocker.shortName})
+                              </p>
+                              <p className="text-xs text-slate-700">
+                                Điểm nhận là quầy đối tác có nhân viên trực ({order.dropoffLocker.operatingHours || "06:30–21:30"}).
+                                Bạn chỉ cần đọc mã OTP 6 số ở trên cho chủ quầy để nhận kiện hàng và hoàn tất đơn.
+                              </p>
+                            </div>
+                          ) : (
+                            <div className="flex flex-col sm:flex-row gap-2.5">
+                              <Button
+                                size="lg"
+                                disabled={unlocking}
+                                onClick={() =>
+                                  void handleInstantRecipientPickup(
+                                    order.decryptedExternalDropoffCode || order.recipientOtp
+                                  )
+                                }
+                                className="flex-1"
                               >
-                                <Box className="h-5 w-5" strokeWidth={1.85} />
-                                <span>Mở trên màn hình Tủ khóa</span>
-                              </Link>
-                            </Button>
-                          </div>
+                                <LockOpen className="h-5 w-5" strokeWidth={1.85} />
+                                <span>
+                                  {unlocking ? "Đang mở ngăn tủ..." : "Mở ngăn tủ nhận hàng ngay"}
+                                </span>
+                              </Button>
+                              <Button asChild size="lg" variant="outline">
+                                <Link
+                                  href={`/kiosk?locker=${order.dropoffLocker.code}&mode=RECIPIENT_PICKUP&code=${encodeURIComponent(
+                                    order.decryptedExternalDropoffCode || order.recipientOtp || ""
+                                  )}`}
+                                >
+                                  <Box className="h-5 w-5" strokeWidth={1.85} />
+                                  <span>Mở trên màn hình Tủ khóa</span>
+                                </Link>
+                              </Button>
+                            </div>
+                          )}
                         </div>
                       )}
 
@@ -903,9 +1010,7 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
                                 <ShieldCheck className="h-5 w-5 text-brand" strokeWidth={1.85} />
                                 Kiểm tra hàng &amp; Xác nhận (trong 24 giờ)
                               </p>
-                              <span className="font-mono text-xs font-semibold bg-[#FFFBEB] border border-amber-200 text-[#B45309] px-2.5 py-1 rounded-full">
-                                Còn {formatCountdown24h(order.claimDeadlineAt)}
-                              </span>
+                              <Claim24hCountdownBadge deadline={order.claimDeadlineAt} />
                             </div>
                             <p className="text-sm text-muted-foreground">
                               Hãy kiểm tra vỏ hộp, tem niêm phong{" "}
@@ -983,17 +1088,25 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
                       </div>
                     )}
 
-                    {order.status !== "DROPPED_OFF_DEST" && order.status !== "COMPLETED" && (
+                    {![
+                      "DROPPED_OFF_DEST",
+                      "COMPLETED",
+                      "CANCELLED",
+                      "INCIDENT",
+                      "REJECTED_AT_PICKUP",
+                    ].includes(order.status) && (
                       <div className="rounded-xl bg-background border border-border p-4 flex flex-wrap items-center justify-between gap-4">
                         <div className="space-y-1">
                           <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
-                            Tủ gửi đồ sẽ nhận hàng
+                            {order.status === "REROUTING_FALLBACK" && order.fallbackLocker
+                              ? "Tủ dự phòng đang chuyển tới"
+                              : "Tủ gửi đồ sẽ nhận hàng"}
                           </p>
                           <p className="text-base font-semibold text-foreground">
-                            {order.dropoffLocker.name}
+                            {getEffectiveDestLocker(order).name}
                           </p>
                           <p className="text-sm text-muted-foreground">
-                            {order.dropoffLocker.address}
+                            {getEffectiveDestLocker(order).address}
                             {isVerifiedRecipient && order.recipientOtp ? (
                               <>
                                 {" "}
@@ -1106,15 +1219,12 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
                           <MapPin className="h-4 w-4 text-brand" strokeWidth={1.85} />
                           <span>
                             {hideLiveStudentMarker
-                              ? `Vị trí Tủ gửi đồ nhận hàng: ${order.dropoffLocker.name}`
-                              : `Theo dõi trực tiếp trên bản đồ Hà Nội · Đích: ${order.dropoffLocker.shortName}`}
+                              ? `Vị trí Tủ gửi đồ nhận hàng: ${getEffectiveDestLocker(order).name}`
+                              : `Theo dõi trực tiếp trên bản đồ Hà Nội · Đích: ${getEffectiveDestLocker(order).shortName}`}
                           </span>
                         </p>
                         {!hideLiveStudentMarker && order.gpsActive && (
-                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand bg-brand-soft border border-emerald-200 px-2.5 py-1 rounded-full">
-                            <span className="h-2 w-2 rounded-full bg-brand animate-ping" />
-                            <span>GPS trực tiếp • {formatTimeAgoVi(order.lastGpsAt, nowMs)}</span>
-                          </span>
+                          <LiveGpsAgoBadge lastGpsAt={order.lastGpsAt} />
                         )}
                       </div>
                       <LiveShipmentMap
@@ -1172,8 +1282,9 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
 
                 {/* CARD 4: PROXY PICKUP (Before Completed, requires recipient verification) */}
                 {isVerifiedRecipient &&
-                  order.status !== "COMPLETED" &&
-                  order.status !== "CANCELLED" && (
+                  !["COMPLETED", "CANCELLED", "INCIDENT", "REJECTED_AT_PICKUP"].includes(
+                    order.status
+                  ) && (
                     <Card>
                       <CardContent className="p-5 sm:p-6 space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1234,16 +1345,17 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
                                   </>
                                 )}
                               </Button>
-                              {order.status === "DROPPED_OFF_DEST" && (
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  disabled={unlocking}
-                                  onClick={() => void handleInstantRecipientPickup(order.proxyOtp!)}
-                                >
-                                  Mở bằng mã lấy hộ
-                                </Button>
-                              )}
+                              {order.status === "DROPPED_OFF_DEST" &&
+                                order.dropoffLocker.integrationMode !== "PUDO_COUNTER" && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    disabled={unlocking}
+                                    onClick={() => void handleInstantRecipientPickup(order.proxyOtp!)}
+                                  >
+                                    Mở bằng mã lấy hộ
+                                  </Button>
+                                )}
                             </div>
                           </div>
                         )}
@@ -1432,19 +1544,21 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
                     className="hidden"
                   />
                 </label>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setDisputePhotoUrl(
-                      disputeType === "INNER_DAMAGE"
-                        ? "/demo/checkpoint-inner-break.svg"
-                        : "/demo/checkpoint-wet-corner.svg",
-                    )
-                  }
-                  className="rounded-lg border border-border bg-white px-3 py-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground"
-                >
-                  Dùng ảnh mẫu
-                </button>
+                {allowDemoPhotos && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDisputePhotoUrl(
+                        disputeType === "INNER_DAMAGE"
+                          ? "/demo/checkpoint-inner-break.svg"
+                          : "/demo/checkpoint-wet-corner.svg",
+                      )
+                    }
+                    className="rounded-lg border border-border bg-white px-3 py-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground"
+                  >
+                    Dùng ảnh mẫu
+                  </button>
+                )}
               </div>
             </div>
             {disputePhotoUrl && (
@@ -1493,6 +1607,13 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
           trackingCode={order.trackingCode}
           trackToken={params.token}
           onApplySupportDraft={(draft: CopilotDraftIssue) => {
+            if (!order.recipientPickupToken) {
+              setPhoneVerifyError(
+                "Vui lòng nhập 4 số cuối SĐT người nhận trước khi gửi yêu cầu kiểm tra đơn hàng."
+              );
+              phoneVerifyFormRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+              return;
+            }
             if (
               draft.suggestedCategory === "WET_BOX" ||
               draft.suggestedCategory === "DAMAGED_SEAL" ||
@@ -1508,6 +1629,13 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
               setDisputeDesc(draft.draftBody);
             }
             if (order.status === "COMPLETED") {
+              if (!order.recipientPickupToken) {
+                setPhoneVerifyError(
+                  "Vui lòng nhập 4 số cuối SĐT người nhận trước khi gửi khiếu nại."
+                );
+                phoneVerifyFormRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+                return;
+              }
               setDisputeOpen(true);
             } else {
               setBannerMsg(

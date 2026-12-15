@@ -8,8 +8,12 @@ import { notifyAdmins } from "@/lib/notify";
 import { withIdempotency } from "@/lib/order-state-machine";
 
 const withdrawSchema = z.object({
-  amountVnd: z.number().int().min(50000, "Số tiền rút tối thiểu 50.000đ"),
-  bankInfo: z.string().trim().min(6, "Vui lòng nhập Ngân hàng / MoMo và số tài khoản"),
+  amountVnd: z
+    .number()
+    .int()
+    .min(50000, "Số tiền rút tối thiểu 50.000đ")
+    .max(100_000_000, "Số tiền rút mỗi lần tối đa 100.000.000đ"),
+  bankInfo: z.string().trim().min(6, "Vui lòng nhập Ngân hàng / MoMo và số tài khoản").max(160),
 });
 
 export async function POST(request: Request) {

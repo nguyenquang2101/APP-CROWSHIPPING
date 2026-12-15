@@ -551,6 +551,20 @@ export function AdminAiCenterTab({
                 const failedReasons = Array.isArray(task.proposedAction.failedReasons)
                   ? (task.proposedAction.failedReasons as string[])
                   : [];
+                const recommendedDecision =
+                  typeof task.proposedAction.recommendedDecision === "string"
+                    ? task.proposedAction.recommendedDecision
+                    : null;
+                const riskLevel =
+                  typeof task.proposedAction.riskLevel === "string"
+                    ? task.proposedAction.riskLevel
+                    : null;
+                const evidenceChecks =
+                  task.evidenceSummary && Array.isArray(task.evidenceSummary.checks)
+                    ? (task.evidenceSummary.checks as string[])
+                    : [];
+                const aiRecommendsReject =
+                  recommendedDecision === "REJECT" || recommendedDecision === "REJECTED";
 
                 return (
                   <div
@@ -705,28 +719,115 @@ export function AdminAiCenterTab({
                       </div>
                     )}
 
-                    {/* Action Buttons (1 primary CTA rule) */}
+                    {task.taskType === "WITHDRAWAL_REVIEW" && (riskLevel || evidenceChecks.length > 0) && (
+                      <div
+                        className={`rounded-lg border p-3 text-xs space-y-1.5 ${
+                          aiRecommendsReject
+                            ? "border-red-200 bg-[#FEF2F2]"
+                            : "border-emerald-200 bg-brand-soft/60"
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold text-[#0F172A]">
+                            Đề xuất AI:{" "}
+                            <strong
+                              className={aiRecommendsReject ? "text-[#B91C1C]" : "text-[#047857]"}
+                            >
+                              {aiRecommendsReject
+                                ? "TỪ CHỐI & HOÀN VÍ"
+                                : "ĐỦ ĐIỀU KIỆN CHUYỂN KHOẢN"}
+                            </strong>
+                          </span>
+                          {riskLevel && (
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                                riskLevel === "HIGH"
+                                  ? "bg-red-100 text-[#B91C1C]"
+                                  : riskLevel === "MEDIUM"
+                                    ? "bg-amber-100 text-[#B45309]"
+                                    : "bg-emerald-100 text-[#047857]"
+                              }`}
+                            >
+                              Rủi ro: {riskLevel === "HIGH" ? "Cao" : riskLevel === "MEDIUM" ? "Trung bình" : "Thấp"}
+                            </span>
+                          )}
+                        </div>
+                        {evidenceChecks.length > 0 && (
+                          <ul className="list-disc pl-5 text-xs text-[#0F172A] space-y-0.5">
+                            {evidenceChecks.map((c, idx) => (
+                              <li key={idx}>{c}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Action Buttons (1 primary CTA rule — respects AI recommendedDecision!) */}
                     {!isEditing && (
                       <div className="flex flex-wrap items-center gap-2.5 pt-1">
                         <Button
                           type="button"
                           disabled={isBusy}
                           onClick={() => void submitDecision(task.id, "APPROVE")}
-                          className="h-10 bg-[#047857] hover:bg-[#065F46] text-white text-xs font-semibold"
+                          className={`h-10 text-xs font-semibold text-white ${
+                            aiRecommendsReject
+                              ? "bg-[#B91C1C] hover:bg-red-800"
+                              : "bg-[#047857] hover:bg-[#065F46]"
+                          }`}
                         >
                           {isBusy ? (
                             <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : aiRecommendsReject ? (
+                            <XCircle className="h-4 w-4" strokeWidth={1.85} />
                           ) : (
                             <CheckCircle2 className="h-4 w-4" strokeWidth={1.85} />
                           )}
                           <span>
                             {task.taskType === "WITHDRAWAL_REVIEW"
-                              ? "Xác nhận chuyển khoản"
+                              ? aiRecommendsReject
+                                ? "Theo AI: Từ chối & hoàn ví"
+                                : "Xác nhận chuyển khoản"
                               : task.taskType === "DISPUTE_ARBITRATION"
                                 ? "Phê duyệt phán quyết"
-                                : "Phê duyệt thẻ sinh viên"}
+                                : aiRecommendsReject
+                                  ? "Theo AI: Từ chối hồ sơ SV"
+                                  : "Phê duyệt thẻ sinh viên"}
                           </span>
                         </Button>
+
+                        {aiRecommendsReject && task.taskType === "WITHDRAWAL_REVIEW" && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            disabled={isBusy}
+                            onClick={() =>
+                              void submitDecision(task.id, "EDIT_APPROVE", {
+                                withdrawalDecision: "COMPLETED",
+                              })
+                            }
+                            className="h-10 text-xs border-emerald-300 text-[#047857] hover:bg-emerald-50"
+                          >
+                            <CheckCircle2 className="h-4 w-4" strokeWidth={1.85} />
+                            <span>Vẫn duyệt chuyển khoản</span>
+                          </Button>
+                        )}
+
+                        {aiRecommendsReject && task.taskType === "KYC_REVIEW" && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            disabled={isBusy}
+                            onClick={() =>
+                              void submitDecision(task.id, "EDIT_APPROVE", {
+                                kycDecision: "VERIFIED",
+                              })
+                            }
+                            className="h-10 text-xs border-emerald-300 text-[#047857] hover:bg-emerald-50"
+                          >
+                            <CheckCircle2 className="h-4 w-4" strokeWidth={1.85} />
+                            <span>Vẫn phê duyệt thẻ SV</span>
+                          </Button>
+                        )}
 
                         {task.taskType === "DISPUTE_ARBITRATION" && (
                           <Button
@@ -745,20 +846,22 @@ export function AdminAiCenterTab({
                           </Button>
                         )}
 
-                        <Button
-                          type="button"
-                          variant="outline"
-                          disabled={isBusy}
-                          onClick={() => void submitDecision(task.id, "REJECT")}
-                          className="h-10 text-xs text-[#B91C1C] border-red-200 hover:bg-[#FEF2F2]"
-                        >
-                          <XCircle className="h-4 w-4" strokeWidth={1.85} />
-                          <span>
-                            {task.taskType === "DISPUTE_ARBITRATION"
-                              ? "Bác đề xuất AI"
-                              : "Từ chối"}
-                          </span>
-                        </Button>
+                        {!aiRecommendsReject && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            disabled={isBusy}
+                            onClick={() => void submitDecision(task.id, "REJECT")}
+                            className="h-10 text-xs text-[#B91C1C] border-red-200 hover:bg-[#FEF2F2]"
+                          >
+                            <XCircle className="h-4 w-4" strokeWidth={1.85} />
+                            <span>
+                              {task.taskType === "DISPUTE_ARBITRATION"
+                                ? "Bác đề xuất AI"
+                                : "Từ chối"}
+                            </span>
+                          </Button>
+                        )}
                       </div>
                     )}
                   </div>

@@ -78,7 +78,7 @@ export function AdminBusinessTab({ data, onSwitchTab, onRefresh, onToast }: Admi
   return (
     <div className="space-y-5">
       {/* 4 Core Startup Business KPI Cards */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <Card className="border-slate-200">
           <CardContent className="p-4 flex items-start justify-between gap-2">
             <div>

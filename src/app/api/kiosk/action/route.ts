@@ -21,6 +21,7 @@ import {
   StateTransitionError,
 } from "@/lib/order-state-machine";
 import { settleMerchantEscrow, shouldReservePhysicalSlot } from "@/lib/escrow";
+import { decryptAccessCode, encryptAccessCode } from "@/lib/lockers/vault";
 import {
   getClientIp,
   checkKioskRateLimit,
@@ -38,6 +39,8 @@ const kioskActionSchema = z.object({
     .optional()
     .default("INTACT"),
   checkpointNote: z.string().trim().max(240).optional(),
+  externalDropoffSlot: z.string().trim().max(32).optional(),
+  externalDropoffCode: z.string().trim().max(64).optional(),
 });
 
 function isAuthenticatedHardwareKiosk(request: Request): boolean {
@@ -116,6 +119,8 @@ export async function POST(request: Request) {
       checkpointPhotoUrl,
       conditionStatus,
       checkpointNote,
+      externalDropoffSlot,
+      externalDropoffCode,
     } = parsed.data;
     const rawCode = codeInput.trim();
     const normalizedInput = rawCode.toUpperCase();
@@ -182,6 +187,16 @@ export async function POST(request: Request) {
     if (!locker || locker.status !== "ACTIVE") {
       return NextResponse.json(
         { error: "Trạm Smart Locker không hoạt động hoặc chưa khai thác thương mại" },
+        { status: 400 },
+      );
+    }
+
+    // Strict PUDO Counter Guard: prevent bypassing /pudo counter custody & robbing PUDO partner commission
+    if (locker.integrationMode === "PUDO_COUNTER") {
+      return NextResponse.json(
+        {
+          error: `Trạm ${locker.shortName} là Quầy Ký gửi Đối tác PUDO — vui lòng bàn giao trực tiếp tại quầy qua Cổng Quầy PUDO (/pudo) để chủ quầy quét mã xác nhận.`,
+        },
         { status: 400 },
       );
     }
@@ -427,8 +442,8 @@ export async function POST(request: Request) {
     // 2. STUDENT PICKUP (Single-hop OR Relay Leg 1 / Leg 2)
     // ------------------------------------------------------------------------
     if (actionType === "STUDENT_PICKUP") {
-      // 2A. Check Multi-hop Relay Leg first (STRICT: QR or OTP only — NO trackingCode)
-      const candidateLeg = await prisma.orderLeg.findFirst({
+      // 2A. Check Multi-hop Relay Leg first (STRICT: QR or OTP only, or decrypted BYOL code on BYOL stations)
+      let candidateLeg = await prisma.orderLeg.findFirst({
         where: {
           originLockerId: locker.id,
           status: "MATCHED",
@@ -441,6 +456,28 @@ export async function POST(request: Request) {
           student: { select: { fullName: true } },
         },
       });
+
+      if (!candidateLeg && locker.integrationMode === "PASSTHROUGH_BYOL") {
+        const byolLegs = await prisma.orderLeg.findMany({
+          where: {
+            originLockerId: locker.id,
+            status: "MATCHED",
+            order: { externalPickupCode: { not: null } },
+          },
+          include: {
+            order: true,
+            originLocker: true,
+            destLocker: true,
+            student: { select: { fullName: true } },
+          },
+          take: 50,
+        });
+        candidateLeg =
+          byolLegs.find((l) => {
+            const plain = decryptAccessCode(l.order.externalPickupCode);
+            return plain && plain.trim().toUpperCase() === normalizedInput;
+          }) ?? null;
+      }
 
       if (candidateLeg) {
         if (currentUser?.role === "STUDENT" && candidateLeg.studentId !== currentUser.id) {
@@ -578,8 +615,8 @@ export async function POST(request: Request) {
         });
       }
 
-      // 2B. Standard Single-hop Order (STRICT: QR or OTP only — NO trackingCode)
-      const candidateOrder = await prisma.order.findFirst({
+      // 2B. Standard Single-hop Order (STRICT: QR or OTP only, or decrypted BYOL code on BYOL stations)
+      let candidateOrder = await prisma.order.findFirst({
         where: {
           pickupLockerId: locker.id,
           isRelay: false,
@@ -591,6 +628,27 @@ export async function POST(request: Request) {
           student: { select: { fullName: true } },
         },
       });
+
+      if (!candidateOrder && locker.integrationMode === "PASSTHROUGH_BYOL") {
+        const byolOrders = await prisma.order.findMany({
+          where: {
+            pickupLockerId: locker.id,
+            isRelay: false,
+            status: "MATCHED",
+            externalPickupCode: { not: null },
+          },
+          include: {
+            dropoffLocker: true,
+            student: { select: { fullName: true } },
+          },
+          take: 50,
+        });
+        candidateOrder =
+          byolOrders.find((o) => {
+            const plain = decryptAccessCode(o.externalPickupCode);
+            return plain && plain.trim().toUpperCase() === normalizedInput;
+          }) ?? null;
+      }
 
       if (!candidateOrder) {
         return failOtp("Mã QR hoặc OTP 6 số lấy hàng không đúng tại trạm này");
@@ -732,12 +790,37 @@ export async function POST(request: Request) {
         );
       }
 
-      // 3A. Check Multi-hop Relay Leg first — STRICTLY requires IN_TRANSIT (Mốc 2 verified!)
+      const isByolDropoffStation = locker.integrationMode === "PASSTHROUGH_BYOL";
+      const cleanByolSlot = externalDropoffSlot?.trim().toUpperCase() || "";
+      const cleanByolCode = externalDropoffCode?.trim() || "";
+      if (isByolDropoffStation && (!cleanByolSlot || cleanByolCode.length < 4)) {
+        return NextResponse.json(
+          {
+            error: `Trạm ${locker.shortName} là tủ đối tác thuê ngoài (${locker.provider}) — vui lòng nhập Số ngăn tủ và Mã mở tủ (≥ 4 ký tự) từ app tủ để gửi người nhận.`,
+          },
+          { status: 400 },
+        );
+      }
+      const encryptedByolDropoffCode = isByolDropoffStation
+        ? encryptAccessCode(cleanByolCode)
+        : null;
+
+      // 3A. Check Multi-hop Relay Leg first — STRICTLY requires IN_TRANSIT (supports Leg 2 REROUTING_FALLBACK)
       const candidateLeg = await prisma.orderLeg.findFirst({
         where: {
-          destLockerId: locker.id,
           status: "IN_TRANSIT",
-          OR: [{ qrDropoffCode: normalizedInput }, { otpDropoff: rawCode }],
+          AND: [
+            {
+              OR: [
+                { destLockerId: locker.id, order: { status: "IN_TRANSIT" } },
+                {
+                  legNumber: 2,
+                  order: { status: "REROUTING_FALLBACK", fallbackLockerId: locker.id },
+                },
+              ],
+            },
+            { OR: [{ qrDropoffCode: normalizedInput }, { otpDropoff: rawCode }] },
+          ],
         },
         include: {
           order: true,
@@ -784,6 +867,7 @@ export async function POST(request: Request) {
         assertLegTransition(candidateLeg.status, "COMPLETED", "STUDENT_DROPOFF_LEG");
 
         const parentOrder = candidateLeg.order;
+        const wasLegRerouting = parentOrder.status === "REROUTING_FALLBACK";
         const neededSize = parentOrder.lengthCm > 25 || parentOrder.heightCm > 10 ? "M" : "S";
         const legCo2 = Number((parentOrder.co2SavedKg / 2).toFixed(2));
         const isLeg1 = candidateLeg.legNumber === 1;
@@ -794,7 +878,7 @@ export async function POST(request: Request) {
             where: {
               id: candidateLeg.id,
               studentId: candidateLeg.studentId,
-              order: { status: "IN_TRANSIT" },
+              order: { status: { in: ["IN_TRANSIT", "REROUTING_FALLBACK"] } },
               status: "IN_TRANSIT",
             },
             data: { status: "COMPLETED", droppedOffAt: destNow },
@@ -803,7 +887,7 @@ export async function POST(request: Request) {
             throw new HttpError(409, "Chặng tiếp sức này vừa được nạp vào tủ trước đó.");
           }
 
-          let dropSlotCode = "QUAY-01";
+          let dropSlotCode = isByolDropoffStation ? cleanByolSlot : "QUAY-01";
           let dropSlotSize = neededSize;
 
           if (shouldReservePhysicalSlot(locker.integrationMode)) {
@@ -868,6 +952,11 @@ export async function POST(request: Request) {
             bonusVnd: number;
           } = { awarded: false, referrerId: null, studentName: "", bonusVnd: 0 };
 
+          const legRerouteStipendVnd =
+            !isLeg1 && wasLegRerouting && parentOrder.stipendPaidVnd === 0
+              ? EMERGENCY_RELEASE_STIPEND_VND
+              : 0;
+
           if (candidateLeg.studentId) {
             const stu = await tx.user.findUnique({
               where: { id: candidateLeg.studentId },
@@ -895,7 +984,9 @@ export async function POST(request: Request) {
               const updatedUser = await tx.user.update({
                 where: { id: candidateLeg.studentId },
                 data: {
-                  walletBalance: { increment: candidateLeg.rewardVnd + streakBonusVnd },
+                  walletBalance: {
+                    increment: candidateLeg.rewardVnd + streakBonusVnd + legRerouteStipendVnd,
+                  },
                   totalCo2Saved: { increment: legCo2 },
                   completedOrders: { increment: 1 },
                   safeDeliveryStreak: hitBonus ? 0 : nextStreak,
@@ -929,6 +1020,17 @@ export async function POST(request: Request) {
                   },
                 });
               }
+
+              // Mutual referral bonus triggers only once reward actually settles (GOLD instant here; BRONZE/SILVER on confirm or 2h auto-release)
+              referralAward = await maybeCreditMutualReferralBonus(
+                tx,
+                candidateLeg.studentId,
+                parentOrder.id,
+                parentOrder.trackingCode,
+              );
+              if (referralAward.awarded) {
+                updatedStudentWallet += referralAward.bonusVnd;
+              }
             } else {
               legPayoutStatus = "PENDING_HOLD";
               legReleaseAt = new Date(
@@ -939,6 +1041,9 @@ export async function POST(request: Request) {
                 where: { id: candidateLeg.studentId },
                 data: {
                   pendingBalance: { increment: candidateLeg.rewardVnd },
+                  ...(legRerouteStipendVnd > 0
+                    ? { walletBalance: { increment: legRerouteStipendVnd } }
+                    : {}),
                   totalCo2Saved: { increment: legCo2 },
                   completedOrders: { increment: 1 },
                 },
@@ -959,14 +1064,17 @@ export async function POST(request: Request) {
               });
             }
 
-            referralAward = await maybeCreditMutualReferralBonus(
-              tx,
-              candidateLeg.studentId,
-              parentOrder.id,
-              parentOrder.trackingCode,
-            );
-            if (referralAward.awarded) {
-              updatedStudentWallet += referralAward.bonusVnd;
+            if (legRerouteStipendVnd > 0) {
+              await tx.walletTransaction.create({
+                data: {
+                  userId: candidateLeg.studentId,
+                  orderId: parentOrder.id,
+                  type: "WAIT_STIPEND",
+                  status: "COMPLETED",
+                  amountVnd: legRerouteStipendVnd,
+                  description: `Phụ cấp chuyển tủ dự phòng Chặng 2 (+${legRerouteStipendVnd.toLocaleString("vi-VN")}đ · đơn ${parentOrder.trackingCode})`,
+                },
+              });
             }
           }
 
@@ -975,6 +1083,7 @@ export async function POST(request: Request) {
             where: { id: candidateLeg.id },
             data: {
               dropoffSlotCode: dropSlotCode,
+              ...(!isLeg1 && wasLegRerouting ? { destLockerId: locker.id } : {}),
               payoutStatus: legPayoutStatus,
               payoutReleaseAt: legReleaseAt,
             },
@@ -985,6 +1094,12 @@ export async function POST(request: Request) {
               where: { id: parentOrder.id },
               data: {
                 transferSlotCode: dropSlotCode,
+                ...(isByolDropoffStation
+                  ? {
+                      externalPickupSlot: cleanByolSlot,
+                      externalPickupCode: encryptedByolDropoffCode,
+                    }
+                  : {}),
                 status: "IN_TRANSIT",
                 currentLat: locker.lat,
                 currentLng: locker.lng,
@@ -1001,7 +1116,15 @@ export async function POST(request: Request) {
             await tx.order.update({
               where: { id: parentOrder.id },
               data: {
+                dropoffLockerId: locker.id,
                 dropoffSlotCode: dropSlotCode,
+                ...(isByolDropoffStation
+                  ? {
+                      externalDropoffSlot: cleanByolSlot,
+                      externalDropoffCode: encryptedByolDropoffCode,
+                    }
+                  : {}),
+                ...(legRerouteStipendVnd > 0 ? { stipendPaidVnd: legRerouteStipendVnd } : {}),
                 status: "DROPPED_OFF_DEST",
                 droppedOffAt: destNow,
                 depositedAtDestAt: destNow,
@@ -1127,7 +1250,6 @@ export async function POST(request: Request) {
           slotSize: legResult.slotSize,
           orderTrackingCode: parentOrder.trackingCode,
           newStatus: isLeg1 ? "IN_TRANSIT" : "DROPPED_OFF_DEST",
-          recipientOtp: isLeg1 ? undefined : parentOrder.recipientOtp,
           payoutMode: legResult.payoutMode,
           warmGlow: buildWarmGlow({
             rewardVnd: candidateLeg.rewardVnd,
@@ -1143,7 +1265,7 @@ export async function POST(request: Request) {
         });
       }
 
-      // 3B. Standard Single-hop Order Dropoff — STRICTLY requires IN_TRANSIT or REROUTING_FALLBACK (NO PICKED_UP bypass, NO trackingCode)
+      // 3B. Standard Single-hop Order Dropoff — STRICTLY requires IN_TRANSIT (original locker) or REROUTING_FALLBACK (fallbackLockerId ONLY!)
       const candidateOrder = await prisma.order.findFirst({
         where: {
           isRelay: false,
@@ -1152,7 +1274,6 @@ export async function POST(request: Request) {
               OR: [
                 { dropoffLockerId: locker.id, status: "IN_TRANSIT" },
                 { fallbackLockerId: locker.id, status: "REROUTING_FALLBACK" },
-                { dropoffLockerId: locker.id, status: "REROUTING_FALLBACK" },
               ],
             },
             {
@@ -1235,7 +1356,7 @@ export async function POST(request: Request) {
           throw new HttpError(409, "Đơn hàng này vừa được nạp vào tủ đích trước đó.");
         }
 
-        let dropSlotCode = "QUAY-01";
+        let dropSlotCode = isByolDropoffStation ? cleanByolSlot : "QUAY-01";
         let dropSlotSize = neededSize;
 
         if (shouldReservePhysicalSlot(locker.integrationMode)) {
@@ -1292,6 +1413,12 @@ export async function POST(request: Request) {
           where: { id: candidateOrder.id },
           data: {
             dropoffSlotCode: dropSlotCode,
+            ...(isByolDropoffStation
+              ? {
+                  externalDropoffSlot: cleanByolSlot,
+                  externalDropoffCode: encryptedByolDropoffCode,
+                }
+              : {}),
             currentLocationLabel: `Đã vào tủ đích · ${locker.shortName} (Ngăn ${dropSlotCode})`,
             ...(rerouteStipendVnd > 0 ? { stipendPaidVnd: rerouteStipendVnd } : {}),
           },
@@ -1418,6 +1545,16 @@ export async function POST(request: Request) {
                 },
               });
             }
+
+            referralAward = await maybeCreditMutualReferralBonus(
+              tx,
+              candidateOrder.studentId,
+              candidateOrder.id,
+              candidateOrder.trackingCode,
+            );
+            if (referralAward.awarded) {
+              updatedStudentWallet += referralAward.bonusVnd;
+            }
           } else {
             const updatedUser = await tx.user.update({
               where: { id: candidateOrder.studentId },
@@ -1467,16 +1604,6 @@ export async function POST(request: Request) {
                 description: `Phụ cấp chuyển tủ dự phòng thành công (+${rerouteStipendVnd.toLocaleString("vi-VN")}đ · đơn ${candidateOrder.trackingCode})`,
               },
             });
-          }
-
-          referralAward = await maybeCreditMutualReferralBonus(
-            tx,
-            candidateOrder.studentId,
-            candidateOrder.id,
-            candidateOrder.trackingCode,
-          );
-          if (referralAward.awarded) {
-            updatedStudentWallet += referralAward.bonusVnd;
           }
         }
 
@@ -1555,7 +1682,6 @@ export async function POST(request: Request) {
         slotSize: result.slotSize,
         orderTrackingCode: candidateOrder.trackingCode,
         newStatus: "DROPPED_OFF_DEST",
-        recipientOtp: candidateOrder.recipientOtp,
         warmGlow: buildWarmGlow({
           rewardVnd: candidateOrder.rewardVnd,
           co2SavedKg: candidateOrder.co2SavedKg,
@@ -1574,15 +1700,33 @@ export async function POST(request: Request) {
 
     // ------------------------------------------------------------------------
     // 4. FINAL RECIPIENT OR AUTHORIZED PROXY PICKUP 24/7 (DROPPED_OFF_DEST -> COMPLETED)
-    // STRICT: ONLY matches exact recipientOtp or unused proxyOtp — NEVER trackingCode!
+    // STRICT: ONLY matches exact recipientOtp, unused proxyOtp, or decrypted BYOL dropoff PIN — NEVER trackingCode!
     // ------------------------------------------------------------------------
-    const candidateOrder = await prisma.order.findFirst({
+    let candidateOrder = await prisma.order.findFirst({
       where: {
         dropoffLockerId: locker.id,
         status: "DROPPED_OFF_DEST",
         OR: [{ recipientOtp: rawCode }, { proxyOtp: rawCode, proxyUsedAt: null }],
       },
     });
+    let matchedByolPin = false;
+
+    if (!candidateOrder && locker.integrationMode === "PASSTHROUGH_BYOL") {
+      const byolDestOrders = await prisma.order.findMany({
+        where: {
+          dropoffLockerId: locker.id,
+          status: "DROPPED_OFF_DEST",
+          externalDropoffCode: { not: null },
+        },
+        take: 50,
+      });
+      candidateOrder =
+        byolDestOrders.find((o) => {
+          const plain = decryptAccessCode(o.externalDropoffCode);
+          return plain && plain.trim().toUpperCase() === normalizedInput;
+        }) ?? null;
+      if (candidateOrder) matchedByolPin = true;
+    }
 
     if (!candidateOrder) {
       return failOtp(
@@ -1593,7 +1737,10 @@ export async function POST(request: Request) {
     assertOrderTransition(candidateOrder.status, "COMPLETED", "RECIPIENT_PICKUP");
 
     const isProxyPickup = Boolean(
-      candidateOrder.proxyOtp && candidateOrder.proxyOtp === rawCode && !candidateOrder.proxyUsedAt,
+      !matchedByolPin &&
+        candidateOrder.proxyOtp &&
+        candidateOrder.proxyOtp === rawCode &&
+        !candidateOrder.proxyUsedAt,
     );
 
     const result = await prisma.$transaction(async (tx) => {
@@ -1602,7 +1749,11 @@ export async function POST(request: Request) {
         where: {
           id: candidateOrder.id,
           status: "DROPPED_OFF_DEST",
-          ...(isProxyPickup ? { proxyOtp: rawCode, proxyUsedAt: null } : { recipientOtp: rawCode }),
+          ...(isProxyPickup
+            ? { proxyOtp: rawCode, proxyUsedAt: null }
+            : matchedByolPin
+              ? { externalDropoffCode: { not: null } }
+              : { recipientOtp: rawCode }),
         },
         data: {
           status: "COMPLETED",

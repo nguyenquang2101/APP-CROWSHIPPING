@@ -41,7 +41,27 @@ const SLOT_PRESETS = [
   { label: "Buổi tối", slot: "19:00–20:30", peak: false },
 ];
 
-const JS_DAY_TO_KEY = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"] as const;
+const HANOI_WEEKDAY_MAP: Record<string, string> = {
+  Sun: "CN",
+  Mon: "T2",
+  Tue: "T3",
+  Wed: "T4",
+  Thu: "T5",
+  Fri: "T6",
+  Sat: "T7",
+};
+
+function getHanoiTodayKey(): string {
+  try {
+    const short = new Intl.DateTimeFormat("en-US", {
+      weekday: "short",
+      timeZone: "Asia/Ho_Chi_Minh",
+    }).format(new Date());
+    return HANOI_WEEKDAY_MAP[short] ?? "T2";
+  } catch {
+    return ["CN", "T2", "T3", "T4", "T5", "T6", "T7"][new Date().getDay()];
+  }
+}
 
 export function RoutesTab({ routes, lockers, onRefresh }: RoutesTabProps) {
   const [mode, setMode] = useState<"METRO" | "BUS">("METRO");
@@ -53,9 +73,10 @@ export function RoutesTab({ routes, lockers, onRefresh }: RoutesTabProps) {
   const [scheduleSlot, setScheduleSlot] = useState("06:45–08:15");
   const [isPeakHour, setIsPeakHour] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const todayKey = JS_DAY_TO_KEY[new Date().getDay()];
+  const todayKey = getHanoiTodayKey();
 
   const selectableLockers = useMemo(() => {
     const active = lockers.filter((l) => l.status === "ACTIVE");
@@ -137,23 +158,52 @@ export function RoutesTab({ routes, lockers, onRefresh }: RoutesTabProps) {
       }
       setLabel("");
       await onRefresh();
+    } catch {
+      setError("Mất kết nối mạng khi lưu lịch đi học. Vui lòng thử lại.");
     } finally {
       setSaving(false);
     }
   }
 
   async function toggleRoute(route: StudentRouteItem) {
-    await fetch(`/api/student/routes/${route.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ isActive: !route.isActive }),
-    });
-    await onRefresh();
+    setBusyId(route.id);
+    setError(null);
+    try {
+      const res = await fetch(`/api/student/routes/${route.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isActive: !route.isActive }),
+      });
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        setError(json.error || "Không thể cập nhật trạng thái tuyến.");
+        return;
+      }
+      await onRefresh();
+    } catch {
+      setError("Mất kết nối khi cập nhật trạng thái tuyến.");
+    } finally {
+      setBusyId(null);
+    }
   }
 
-  async function deleteRoute(id: string) {
-    await fetch(`/api/student/routes/${id}`, { method: "DELETE" });
-    await onRefresh();
+  async function deleteRoute(route: StudentRouteItem) {
+    if (!window.confirm(`Xóa hành trình "${route.label}" khỏi lịch đi học?`)) return;
+    setBusyId(route.id);
+    setError(null);
+    try {
+      const res = await fetch(`/api/student/routes/${route.id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        setError(json.error || "Không thể xóa tuyến.");
+        return;
+      }
+      await onRefresh();
+    } catch {
+      setError("Mất kết nối khi xóa tuyến.");
+    } finally {
+      setBusyId(null);
+    }
   }
 
   return (
@@ -302,8 +352,9 @@ export function RoutesTab({ routes, lockers, onRefresh }: RoutesTabProps) {
                     type="button"
                     size="sm"
                     variant={r.isActive ? "default" : "outline"}
-                    onClick={() => toggleRoute(r)}
-                    className="h-8 px-2.5 text-xs"
+                    disabled={busyId === r.id}
+                    onClick={() => void toggleRoute(r)}
+                    className="h-9 px-3 text-xs"
                   >
                     <Power className="h-3.5 w-3.5" />
                     {r.isActive ? "Bật" : "Tắt"}
@@ -312,8 +363,10 @@ export function RoutesTab({ routes, lockers, onRefresh }: RoutesTabProps) {
                     type="button"
                     size="icon"
                     variant="ghost"
-                    onClick={() => deleteRoute(r.id)}
-                    className="h-8 w-8 text-muted-foreground hover:text-red-600"
+                    disabled={busyId === r.id}
+                    aria-label={`Xóa hành trình ${r.label}`}
+                    onClick={() => void deleteRoute(r)}
+                    className="h-9 w-9 text-muted-foreground hover:text-red-600"
                   >
                     <Trash2 className="h-4 w-4" />
                   </Button>
@@ -347,15 +400,16 @@ export function RoutesTab({ routes, lockers, onRefresh }: RoutesTabProps) {
                 <label className="block font-bold text-slate-700 mb-1.5">
                   Chọn các thứ đi học trong tuần *
                 </label>
-                <div className="grid grid-cols-7 gap-1">
+                <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5">
                   {WEEKDAYS.map((day) => {
                     const active = selectedDays.includes(day.key);
                     return (
                       <button
                         key={day.key}
                         type="button"
+                        aria-pressed={active}
                         onClick={() => toggleDay(day.key)}
-                        className={`py-2 rounded-lg text-xs font-extrabold border transition-transform ${
+                        className={`min-h-[40px] py-2 rounded-lg text-xs font-extrabold border transition-transform ${
                           active
                             ? "bg-brand text-white border-emerald-600 shadow-sm"
                             : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"

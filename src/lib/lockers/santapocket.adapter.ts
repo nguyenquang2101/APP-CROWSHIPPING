@@ -133,9 +133,17 @@ export class SantaPocketAdapter implements LockerProviderAdapter {
   }
 
   async handleProviderWebhook(params: { headers: Headers; rawBody: string }) {
-    const secret = process.env.SANTAPOCKET_WEBHOOK_SECRET;
-    const provided = params.headers.get("x-santapocket-secret");
-    const verified = !secret || provided === secret;
+    const secret = process.env.SANTAPOCKET_WEBHOOK_SECRET?.trim() || "";
+    const provided = params.headers.get("x-santapocket-secret")?.trim() || "";
+    const verified = secret
+      ? Boolean(
+          provided &&
+            crypto.timingSafeEqual(
+              crypto.createHash("sha256").update(provided).digest(),
+              crypto.createHash("sha256").update(secret).digest(),
+            ),
+        )
+      : process.env.NODE_ENV !== "production";
     const body = JSON.parse(params.rawBody) as {
       type?: string;
       referenceId?: string;

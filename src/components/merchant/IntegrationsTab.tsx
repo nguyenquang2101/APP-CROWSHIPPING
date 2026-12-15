@@ -71,6 +71,14 @@ export function IntegrationsTab({ onToast }: { onToast: (msg: string) => void })
   }
 
   async function handleRotateKey() {
+    if (
+      apiKey &&
+      !window.confirm(
+        "Tạo mới API Key sẽ vô hiệu hóa khóa cũ ngay lập tức. Bạn chắc chắn muốn xoay vòng khóa?"
+      )
+    ) {
+      return;
+    }
     setBusy("rotate");
     try {
       const res = await fetch("/api/merchant/integrations", {
@@ -169,8 +177,9 @@ export function IntegrationsTab({ onToast }: { onToast: (msg: string) => void })
                     <button
                       type="button"
                       onClick={() => setShowKey((s) => !s)}
-                      className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+                      className="p-2 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
                       title={showKey ? "Ẩn khóa" : "Hiện khóa"}
+                      aria-label={showKey ? "Ẩn API Key" : "Hiện API Key"}
                     >
                       {showKey ? (
                         <EyeOff className="h-3.5 w-3.5" />
@@ -181,8 +190,9 @@ export function IntegrationsTab({ onToast }: { onToast: (msg: string) => void })
                     <button
                       type="button"
                       onClick={() => void copyValue("apikey", apiKey)}
-                      className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+                      className="p-2 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
                       title="Sao chép"
+                      aria-label="Sao chép API Key"
                     >
                       {copied === "apikey" ? (
                         <Check className="h-3.5 w-3.5 text-brand" />
@@ -237,14 +247,14 @@ export function IntegrationsTab({ onToast }: { onToast: (msg: string) => void })
                     onClick={() => setWebhookUrl("local://echo")}
                     className="text-xs font-semibold text-emerald-700 hover:underline"
                   >
-                    Dùng local://echo (Test cục bộ)
+                    Dùng kênh thử nghiệm nội bộ
                   </button>
                 </div>
                 <input
                   type="text"
                   value={webhookUrl}
                   onChange={(e) => setWebhookUrl(e.target.value)}
-                  placeholder="https://your-shop.vn/webhooks/uniway hoặc local://echo"
+                  placeholder="https://shop-cua-ban.vn/webhooks/uniway"
                   className="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs focus:border-emerald-500 focus:outline-none"
                 />
               </div>
@@ -337,11 +347,11 @@ export function IntegrationsTab({ onToast }: { onToast: (msg: string) => void })
 
                 <div className="grid sm:grid-cols-2 gap-2">
                   <div className="rounded-lg bg-slate-900 text-emerald-300 p-2 font-mono text-xs overflow-x-auto">
-                    <p className="text-muted-foreground mb-0.5">Request JSON:</p>
+                    <p className="text-slate-300 mb-0.5">Request JSON:</p>
                     {log.requestPayload}
                   </div>
                   <div className="rounded-lg bg-white border border-slate-200 text-slate-700 p-2 font-mono text-xs overflow-x-auto">
-                    <p className="text-muted-foreground mb-0.5">Response Body:</p>
+                    <p className="text-slate-500 mb-0.5">Response Body:</p>
                     {log.responseBody || "(Trống)"}
                   </div>
                 </div>

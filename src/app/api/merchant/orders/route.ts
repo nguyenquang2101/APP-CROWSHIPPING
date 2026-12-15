@@ -62,7 +62,7 @@ const createOrderSchema = z.object({
   externalPickupCode: z.string().trim().max(120).optional().nullable(),
   extraDropoffs: z
     .array(extraDropoffSchema)
-    .max(4, "Tối đa 5 điểm trả trong 1 lượt đặt")
+    .max(2, "Tối đa 3 điểm trả trong 1 lượt đặt (khớp sức mang 3 kiện ≤ 2 kg của sinh viên)")
     .optional(),
 });
 
@@ -261,9 +261,25 @@ export async function POST(request: Request) {
           ? (lockerMap.get(data.transferLockerId) ?? null)
           : null;
 
+      if (data.isRelay && data.transferLockerId && (!transferLocker || transferLocker.status !== "ACTIVE")) {
+        return NextResponse.json(
+          { error: "Hub trung chuyển đã chọn hiện không hoạt động hoặc đang bảo trì. Vui lòng chọn Hub khác." },
+          { status: 400 },
+        );
+      }
+
       const hasByolImmediateDeposit =
         pickupLocker.integrationMode === "PASSTHROUGH_BYOL" &&
         Boolean(data.externalPickupCode && data.externalPickupCode.trim().length >= 4);
+      if (hasByolImmediateDeposit && parcelSpecs.length > 1) {
+        return NextResponse.json(
+          {
+            error:
+              "Không thể dùng chung 1 mã mở tủ thuê ngoài (BYOL) cho nhiều đơn hàng. Vui lòng bỏ trống ô mã tủ ngoài khi tạo lô nhiều điểm và nạp mã riêng cho từng đơn sau khi tạo.",
+          },
+          { status: 400 },
+        );
+      }
       const encryptedByolCode = hasByolImmediateDeposit
         ? encryptAccessCode(data.externalPickupCode!.trim())
         : null;

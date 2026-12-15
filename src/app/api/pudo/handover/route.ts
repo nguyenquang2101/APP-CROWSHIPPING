@@ -7,9 +7,16 @@ import { HttpError } from "@/lib/http-error";
 import { getLockerAdapter } from "@/lib/lockers/registry";
 import { PICKUP_DEADLINE_HOURS } from "@/lib/tracking";
 import { PROTECTION_LIMITS, computeNextTrustTier, getTrustTierSpec } from "@/lib/protection";
-import { maybeCreditMutualReferralBonus } from "@/lib/global-playbook";
+import {
+  EMERGENCY_RELEASE_STIPEND_VND,
+  maybeCreditMutualReferralBonus,
+} from "@/lib/global-playbook";
 import { sendNotification } from "@/lib/notify";
-import { assertOrderTransition, StateTransitionError } from "@/lib/order-state-machine";
+import {
+  assertLegTransition,
+  assertOrderTransition,
+  StateTransitionError,
+} from "@/lib/order-state-machine";
 import { settleMerchantEscrow } from "@/lib/escrow";
 
 const handoverSchema = z.object({
@@ -56,15 +63,32 @@ export async function POST(request: Request) {
     }
 
     const adapter = getLockerAdapter(station.provider, station.integrationMode);
-    const verified = await adapter.verifyAccessCode({
+    let verifiedPurpose: "DEPOSIT" | "STUDENT_PICKUP" | "RECIPIENT_PICKUP" =
+      actionType === "RECEIVE_CUSTODY" ? "DEPOSIT" : "STUDENT_PICKUP";
+    let verified = await adapter.verifyAccessCode({
       stationCode: station.code,
       codeInput,
-      purpose: actionType === "RECEIVE_CUSTODY" ? "DEPOSIT" : "STUDENT_PICKUP",
+      purpose: verifiedPurpose,
     });
+
+    // For RELEASE_HANDOVER, also verify secret buyer/proxy OTP when releasing to final recipient
+    if (!verified.valid && actionType === "RELEASE_HANDOVER") {
+      verifiedPurpose = "RECIPIENT_PICKUP";
+      verified = await adapter.verifyAccessCode({
+        stationCode: station.code,
+        codeInput,
+        purpose: "RECIPIENT_PICKUP",
+      });
+    }
 
     if (!verified.valid || !verified.orderId) {
       return NextResponse.json(
-        { error: "Không tìm thấy đơn hàng khớp mã QR / OTP tại quầy PUDO này." },
+        {
+          error:
+            actionType === "RELEASE_HANDOVER"
+              ? "Mã QR/OTP bàn giao không khớp (Khách nhận bắt buộc đọc đúng OTP 6 số bí mật hoặc mã nhận hộ)."
+              : "Không tìm thấy đơn hàng khớp mã QR / OTP tại quầy PUDO này.",
+        },
         { status: 404 }
       );
     }
@@ -89,6 +113,23 @@ export async function POST(request: Request) {
               safeDeliveryStreak: true,
             },
           },
+          legs: {
+            include: {
+              originLocker: true,
+              destLocker: true,
+              student: {
+                select: {
+                  id: true,
+                  fullName: true,
+                  trustTier: true,
+                  trustScore: true,
+                  completedOrders: true,
+                  safeDeliveryStreak: true,
+                },
+              },
+            },
+            orderBy: { legNumber: "asc" },
+          },
         },
       });
       if (!order) throw new HttpError(404, "Không tìm thấy đơn hàng.");
@@ -98,6 +139,117 @@ export async function POST(request: Request) {
       const atDropoff =
         order.dropoffLockerId === station.id ||
         (order.status === "REROUTING_FALLBACK" && order.fallbackLockerId === station.id);
+
+      // Shared helper for student dropoff reward settlement (respects GOLD instant vs BRONZE/SILVER 2h hold + streak tx + reroute stipend)
+      const creditStudentAtPudo = async (params: {
+        student: {
+          id: string;
+          trustTier: string;
+          trustScore: number;
+          completedOrders: number;
+          safeDeliveryStreak: number;
+        };
+        rewardVnd: number;
+        co2Kg: number;
+        rerouteStipendVnd: number;
+        labelSuffix: string;
+      }): Promise<{ payoutStatus: "RELEASED" | "PENDING_HOLD"; releaseAt: Date | null }> => {
+        const tierSpec = getTrustTierSpec(params.student.trustTier);
+        if (tierSpec.instantPayout) {
+          const nextCompleted = params.student.completedOrders + 1;
+          const nextStreak = params.student.safeDeliveryStreak + 1;
+          const hitBonus = nextStreak >= PROTECTION_LIMITS.SAFE_STREAK_TARGET;
+          const bonusVnd = hitBonus ? PROTECTION_LIMITS.SAFE_STREAK_BONUS_VND : 0;
+          const nextScore = Math.min(100, Number((params.student.trustScore + 0.5).toFixed(1)));
+          const nextTier = computeNextTrustTier(nextCompleted, nextScore);
+
+          await tx.user.update({
+            where: { id: params.student.id },
+            data: {
+              walletBalance: { increment: params.rewardVnd + bonusVnd + params.rerouteStipendVnd },
+              totalCo2Saved: { increment: params.co2Kg },
+              completedOrders: { increment: 1 },
+              safeDeliveryStreak: hitBonus ? 0 : nextStreak,
+              trustScore: nextScore,
+              trustTier: nextTier,
+            },
+          });
+          await tx.walletTransaction.create({
+            data: {
+              userId: params.student.id,
+              orderId: order.id,
+              type: "STUDENT_REWARD",
+              status: "COMPLETED",
+              amountVnd: params.rewardVnd,
+              description: `Thù lao tức thì (Hạng Vàng) ${params.labelSuffix} (Quầy PUDO ${station.shortName})`,
+            },
+          });
+          if (bonusVnd > 0) {
+            await tx.walletTransaction.create({
+              data: {
+                userId: params.student.id,
+                orderId: order.id,
+                type: "STUDENT_REWARD",
+                status: "COMPLETED",
+                amountVnd: bonusVnd,
+                description: `Thưởng nóng Chuỗi ${PROTECTION_LIMITS.SAFE_STREAK_TARGET} chuyến giao an toàn liên tiếp (+${bonusVnd.toLocaleString("vi-VN")}đ)!`,
+              },
+            });
+          }
+          await maybeCreditMutualReferralBonus(tx, params.student.id, order.id, order.trackingCode);
+          if (params.rerouteStipendVnd > 0) {
+            await tx.walletTransaction.create({
+              data: {
+                userId: params.student.id,
+                orderId: order.id,
+                type: "WAIT_STIPEND",
+                status: "COMPLETED",
+                amountVnd: params.rerouteStipendVnd,
+                description: `Phụ cấp chuyển điểm dự phòng (+${params.rerouteStipendVnd.toLocaleString("vi-VN")}đ · đơn ${order.trackingCode})`,
+              },
+            });
+          }
+          return { payoutStatus: "RELEASED", releaseAt: null };
+        }
+
+        const releaseAt = new Date(
+          now.getTime() + PROTECTION_LIMITS.HOLD_RELEASE_HOURS * 3600 * 1000
+        );
+        await tx.user.update({
+          where: { id: params.student.id },
+          data: {
+            pendingBalance: { increment: params.rewardVnd },
+            ...(params.rerouteStipendVnd > 0
+              ? { walletBalance: { increment: params.rerouteStipendVnd } }
+              : {}),
+            totalCo2Saved: { increment: params.co2Kg },
+            completedOrders: { increment: 1 },
+          },
+        });
+        await tx.walletTransaction.create({
+          data: {
+            userId: params.student.id,
+            orderId: order.id,
+            type: "STUDENT_REWARD",
+            status: "PENDING",
+            amountVnd: params.rewardVnd,
+            description: `Tạm giữ 2h (${tierSpec.label}) ${params.labelSuffix} (Quầy PUDO ${station.shortName})`,
+          },
+        });
+        if (params.rerouteStipendVnd > 0) {
+          await tx.walletTransaction.create({
+            data: {
+              userId: params.student.id,
+              orderId: order.id,
+              type: "WAIT_STIPEND",
+              status: "COMPLETED",
+              amountVnd: params.rerouteStipendVnd,
+              description: `Phụ cấp chuyển điểm dự phòng (+${params.rerouteStipendVnd.toLocaleString("vi-VN")}đ · đơn ${order.trackingCode})`,
+            },
+          });
+        }
+        return { payoutStatus: "PENDING_HOLD", releaseAt };
+      };
 
       // ----------------------------------------------------------------------
       // ACTION 1: RECEIVE_CUSTODY ("Xác nhận nhận giữ hàng" from Shop or Student)
@@ -176,16 +328,181 @@ export async function POST(request: Request) {
           };
         }
 
-        // 1B. Student hands parcel to PUDO destination counter — STRICTLY requires IN_TRANSIT or REROUTING_FALLBACK (NO PICKED_UP bypass!)
-        if (atDropoff && order.status === "PICKED_UP") {
+        // 1B. Multi-hop Relay Leg dropoff at PUDO Transfer Hub (Leg 1) OR Final/Fallback PUDO (Leg 2)
+        if (order.isRelay) {
+          const droppingLeg = order.legs.find(
+            (l) =>
+              l.status === "IN_TRANSIT" &&
+              (l.destLockerId === station.id ||
+                (l.legNumber === 2 &&
+                  order.status === "REROUTING_FALLBACK" &&
+                  order.fallbackLockerId === station.id))
+          );
+          const unverifiedLeg = order.legs.find(
+            (l) =>
+              l.status === "PICKED_UP" &&
+              (l.destLockerId === station.id ||
+                (l.legNumber === 2 &&
+                  order.status === "REROUTING_FALLBACK" &&
+                  order.fallbackLockerId === station.id))
+          );
+          if (!droppingLeg && unverifiedLeg) {
+            throw new HttpError(
+              409,
+              "Sinh viên cần hoàn tất Bước 2 (chụp ảnh kiểm tra tem niêm phong Mốc 2) trên App trước khi bàn giao tại Quầy PUDO."
+            );
+          }
+          if (droppingLeg) {
+            assertLegTransition(droppingLeg.status, "COMPLETED", "PUDO_DROPOFF_LEG");
+            const isLeg1 = droppingLeg.legNumber === 1;
+            const wasRerouting = !isLeg1 && order.status === "REROUTING_FALLBACK";
+            const legStipend =
+              wasRerouting && order.stipendPaidVnd === 0 ? EMERGENCY_RELEASE_STIPEND_VND : 0;
+
+            const claimedLeg = await tx.orderLeg.updateMany({
+              where: {
+                id: droppingLeg.id,
+                status: "IN_TRANSIT",
+                order: { status: { in: ["IN_TRANSIT", "REROUTING_FALLBACK"] } },
+              },
+              data: { status: "COMPLETED", droppedOffAt: now, dropoffSlotCode: "QUAY-01" },
+            });
+            if (claimedLeg.count === 0) {
+              throw new HttpError(409, "Chặng tiếp sức này đã được bàn giao trước đó.");
+            }
+
+            const legCo2 = Number((order.co2SavedKg / 2).toFixed(2));
+            let legPayoutStatus: "RELEASED" | "PENDING_HOLD" = "RELEASED";
+            let legReleaseAt: Date | null = null;
+            if (droppingLeg.student) {
+              const settled = await creditStudentAtPudo({
+                student: droppingLeg.student,
+                rewardVnd: droppingLeg.rewardVnd,
+                co2Kg: legCo2,
+                rerouteStipendVnd: legStipend,
+                labelSuffix: `Chặng ${droppingLeg.legNumber}/2 đơn ${order.trackingCode}`,
+              });
+              legPayoutStatus = settled.payoutStatus;
+              legReleaseAt = settled.releaseAt;
+            }
+
+            await tx.orderLeg.update({
+              where: { id: droppingLeg.id },
+              data: {
+                payoutStatus: legPayoutStatus,
+                payoutReleaseAt: legReleaseAt,
+                ...(wasRerouting ? { destLockerId: station.id } : {}),
+              },
+            });
+
+            if (isLeg1) {
+              await tx.order.update({
+                where: { id: order.id },
+                data: {
+                  transferSlotCode: "QUAY-01",
+                  status: "IN_TRANSIT",
+                  currentLat: station.lat,
+                  currentLng: station.lng,
+                  currentLocationLabel: `Đang chờ tiếp sức Chặng 2 · Quầy PUDO ${station.shortName}`,
+                  gpsActive: false,
+                  estimatedArrivalAt: null,
+                },
+              });
+              await tx.orderLeg.updateMany({
+                where: { orderId: order.id, legNumber: 2, status: "WAITING" },
+                data: { status: "OPEN", pickupSlotCode: "QUAY-01" },
+              });
+            } else {
+              await tx.order.update({
+                where: { id: order.id },
+                data: {
+                  status: "DROPPED_OFF_DEST",
+                  dropoffLockerId: station.id,
+                  dropoffSlotCode: "QUAY-01",
+                  droppedOffAt: now,
+                  depositedAtDestAt: now,
+                  pickupDeadlineAt: new Date(now.getTime() + PICKUP_DEADLINE_HOURS * 3600 * 1000),
+                  currentLat: station.lat,
+                  currentLng: station.lng,
+                  currentLocationLabel: `Đã tới Quầy PUDO ${station.shortName} · Chờ khách lấy`,
+                  gpsActive: false,
+                  estimatedArrivalAt: null,
+                  payoutStatus: legPayoutStatus,
+                  payoutReleaseAt: legReleaseAt,
+                  ...(legStipend > 0 ? { stipendPaidVnd: legStipend } : {}),
+                },
+              });
+            }
+
+            await tx.orderCheckpoint.create({
+              data: {
+                orderId: order.id,
+                stage: "STUDENT_DROPOFF",
+                actorId: droppingLeg.studentId,
+                actorRole: "STUDENT",
+                photoUrl: "/demo/checkpoint-intact.svg",
+                conditionStatus: "INTACT",
+                note:
+                  note ||
+                  `Quầy PUDO ${station.shortName} đã nhận giữ Chặng ${droppingLeg.legNumber}/2 từ Sinh viên.`,
+              },
+            });
+            await tx.lockerAuditLog.create({
+              data: {
+                lockerId: station.id,
+                slotCode: "QUAY-01",
+                orderId: order.id,
+                actorId: user.id,
+                actorRole: "PUDO_PARTNER",
+                action: isLeg1 ? "RELAY_HANDOFF" : "STUDENT_DROPOFF",
+                note: `Quầy PUDO ${partnerLabel} nhận giữ Chặng ${droppingLeg.legNumber}/2 đơn ${order.trackingCode}.`,
+              },
+            });
+            await tx.orderTrackingEvent.create({
+              data: {
+                orderId: order.id,
+                eventCode: isLeg1 ? "ARRIVED_TRANSFER_HUB" : "DROPPED_AT_DEST",
+                title: isLeg1
+                  ? `Quầy trung chuyển PUDO ${station.shortName} đã nhận Chặng 1`
+                  : `Quầy PUDO ${station.shortName} đã nhận giữ — Chờ khách ra lấy`,
+                description: isLeg1
+                  ? "Đã nhận kiện từ Sinh viên Chặng 1 và mở khóa Chặng 2 cho tuyến kế tiếp."
+                  : "Kiện Tiếp sức đã tới điểm đích an toàn. Khách đọc OTP 6 số tại quầy để nhận trong 48 giờ.",
+                locationName: station.name,
+                slotNumber: "QUAY-01",
+                lat: station.lat,
+                lng: station.lng,
+                actorRole: "SYSTEM",
+                actorName: partnerLabel,
+              },
+            });
+
+            return {
+              trackingCode: order.trackingCode,
+              newStatus: isLeg1 ? "IN_TRANSIT" : "DROPPED_OFF_DEST",
+              commissionCreditedVnd: 0,
+              merchantId: order.merchantId,
+              studentId: droppingLeg.studentId,
+              message: isLeg1
+                ? `Đã nhận giữ Chặng 1 đơn ${order.trackingCode} tại Quầy trung chuyển ${station.shortName} và mở Chặng 2!`
+                : `Đã nhận giữ Chặng 2 đơn ${order.trackingCode} tại Quầy PUDO ${station.shortName}!`,
+            };
+          }
+        }
+
+        // 1C. Single-hop Student hands parcel to PUDO destination/fallback counter — STRICTLY requires IN_TRANSIT or REROUTING_FALLBACK (NO PICKED_UP bypass!)
+        if (!order.isRelay && atDropoff && order.status === "PICKED_UP") {
           throw new HttpError(
             409,
             "Sinh viên cần hoàn tất Bước 2 (chụp ảnh kiểm tra tem niêm phong Mốc 2) trên App trước khi bàn giao tại Quầy PUDO."
           );
         }
 
-        if (atDropoff && ["IN_TRANSIT", "REROUTING_FALLBACK"].includes(order.status)) {
+        if (!order.isRelay && atDropoff && ["IN_TRANSIT", "REROUTING_FALLBACK"].includes(order.status)) {
           assertOrderTransition(order.status, "DROPPED_OFF_DEST", "PUDO_DROPOFF_DEST");
+          const wasRerouting = order.status === "REROUTING_FALLBACK";
+          const rerouteStipendVnd =
+            wasRerouting && order.stipendPaidVnd === 0 ? EMERGENCY_RELEASE_STIPEND_VND : 0;
 
           const claimed = await tx.order.updateMany({
             where: { id: order.id, status: order.status },
@@ -201,6 +518,7 @@ export async function POST(request: Request) {
               currentLocationLabel: `Đã tới Quầy PUDO ${station.shortName} · Chờ khách lấy`,
               gpsActive: false,
               estimatedArrivalAt: null,
+              ...(rerouteStipendVnd > 0 ? { stipendPaidVnd: rerouteStipendVnd } : {}),
             },
           });
           if (claimed.count === 0) {
@@ -245,67 +563,20 @@ export async function POST(request: Request) {
           });
 
           if (order.student) {
-            const tierSpec = getTrustTierSpec(order.student.trustTier);
-            if (tierSpec.instantPayout) {
-              const nextCompleted = order.student.completedOrders + 1;
-              const nextStreak = order.student.safeDeliveryStreak + 1;
-              const hitBonus = nextStreak >= PROTECTION_LIMITS.SAFE_STREAK_TARGET;
-              const bonusVnd = hitBonus ? PROTECTION_LIMITS.SAFE_STREAK_BONUS_VND : 0;
-              const nextScore = Math.min(100, Number((order.student.trustScore + 0.5).toFixed(1)));
-              const nextTier = computeNextTrustTier(nextCompleted, nextScore);
-              await tx.user.update({
-                where: { id: order.student.id },
-                data: {
-                  walletBalance: { increment: order.rewardVnd + bonusVnd },
-                  totalCo2Saved: { increment: order.co2SavedKg },
-                  completedOrders: { increment: 1 },
-                  safeDeliveryStreak: hitBonus ? 0 : nextStreak,
-                  trustScore: nextScore,
-                  trustTier: nextTier,
-                },
-              });
-              await tx.order.update({ where: { id: order.id }, data: { payoutStatus: "RELEASED" } });
-              await tx.walletTransaction.create({
-                data: {
-                  userId: order.student.id,
-                  orderId: order.id,
-                  type: "STUDENT_REWARD",
-                  status: "COMPLETED",
-                  amountVnd: order.rewardVnd,
-                  description: `Thù lao tức thì đơn ${order.trackingCode} (bàn giao Quầy PUDO ${station.shortName})`,
-                },
-              });
-            } else {
-              await tx.user.update({
-                where: { id: order.student.id },
-                data: {
-                  pendingBalance: { increment: order.rewardVnd },
-                  totalCo2Saved: { increment: order.co2SavedKg },
-                  completedOrders: { increment: 1 },
-                },
-              });
-              await tx.order.update({
-                where: { id: order.id },
-                data: {
-                  payoutStatus: "PENDING_HOLD",
-                  payoutReleaseAt: new Date(
-                    now.getTime() + PROTECTION_LIMITS.HOLD_RELEASE_HOURS * 3600 * 1000
-                  ),
-                },
-              });
-              await tx.walletTransaction.create({
-                data: {
-                  userId: order.student.id,
-                  orderId: order.id,
-                  type: "STUDENT_REWARD",
-                  status: "PENDING",
-                  amountVnd: order.rewardVnd,
-                  description: `Tạm giữ 2h đơn ${order.trackingCode} (bàn giao Quầy PUDO ${station.shortName})`,
-                },
-              });
-            }
-
-            await maybeCreditMutualReferralBonus(tx, order.student.id, order.id, order.trackingCode);
+            const settled = await creditStudentAtPudo({
+              student: order.student,
+              rewardVnd: order.rewardVnd,
+              co2Kg: order.co2SavedKg,
+              rerouteStipendVnd,
+              labelSuffix: `đơn ${order.trackingCode}`,
+            });
+            await tx.order.update({
+              where: { id: order.id },
+              data: {
+                payoutStatus: settled.payoutStatus,
+                payoutReleaseAt: settled.releaseAt,
+              },
+            });
           }
 
           return {
@@ -327,8 +598,98 @@ export async function POST(request: Request) {
       // ----------------------------------------------------------------------
       // ACTION 2: RELEASE_HANDOVER ("Xác nhận đã bàn giao" -> +2,000đ PUDO Commission!)
       // ----------------------------------------------------------------------
-      // 2A. Release from PUDO origin counter to Matched Student ONLY (MATCHED -> PICKED_UP)
-      if (atPickup && order.status === "MATCHED" && order.studentId) {
+      // 2A. Release Relay Leg 1 or Leg 2 from PUDO counter to Matched Student / Backup Courier
+      if (verifiedPurpose === "STUDENT_PICKUP" && order.isRelay) {
+        const matchedLeg = order.legs.find(
+          (l) =>
+            l.originLockerId === station.id &&
+            l.status === "MATCHED" &&
+            (Boolean(l.studentId) || order.backupAssigned)
+        );
+        if (matchedLeg) {
+          assertLegTransition(matchedLeg.status, "PICKED_UP", "PUDO_RELEASE_LEG");
+          const claimedLeg = await tx.orderLeg.updateMany({
+            where: {
+              id: matchedLeg.id,
+              status: "MATCHED",
+              order: { status: matchedLeg.legNumber === 1 ? "MATCHED" : "IN_TRANSIT" },
+            },
+            data: { status: "PICKED_UP", pickedUpAt: now },
+          });
+          if (claimedLeg.count === 0) {
+            throw new HttpError(409, "Chặng tiếp sức này vừa được bàn giao trước đó.");
+          }
+
+          await tx.order.update({
+            where: { id: order.id },
+            data: {
+              status: matchedLeg.legNumber === 1 ? "PICKED_UP" : "IN_TRANSIT",
+              pickedUpAt: order.pickedUpAt ?? now,
+              currentLat: station.lat,
+              currentLng: station.lng,
+              currentLocationLabel: `SV Chặng ${matchedLeg.legNumber}/2 nhận hàng tại Quầy PUDO ${station.shortName}`,
+            },
+          });
+
+          await tx.user.update({
+            where: { id: beneficiaryId },
+            data: { walletBalance: { increment: commissionVnd } },
+          });
+          await tx.walletTransaction.create({
+            data: {
+              userId: beneficiaryId,
+              orderId: order.id,
+              type: "PUDO_COMMISSION",
+              status: "COMPLETED",
+              amountVnd: commissionVnd,
+              description: `Hoa hồng giữ & bàn giao Chặng ${matchedLeg.legNumber}/2 đơn ${order.trackingCode} tại ${station.shortName}`,
+            },
+          });
+          await tx.lockerAuditLog.create({
+            data: {
+              lockerId: station.id,
+              slotCode: matchedLeg.pickupSlotCode || "QUAY-01",
+              orderId: order.id,
+              actorId: user.id,
+              actorRole: "PUDO_PARTNER",
+              action: "STUDENT_PICKUP",
+              note: `Quầy PUDO ${partnerLabel} bàn giao Chặng ${matchedLeg.legNumber}/2 đơn ${order.trackingCode} (+${commissionVnd.toLocaleString("vi-VN")}đ hoa hồng).`,
+            },
+          });
+          await tx.orderTrackingEvent.create({
+            data: {
+              orderId: order.id,
+              eventCode: "PICKED_UP_ORIGIN",
+              title: `Quầy PUDO ${station.shortName} bàn giao Chặng ${matchedLeg.legNumber}/2 cho Sinh viên`,
+              description: note || "Chủ quầy đối tác đã quét QR xác nhận bàn giao kiện nguyên vẹn.",
+              locationName: station.name,
+              slotNumber: matchedLeg.pickupSlotCode || "QUAY-01",
+              lat: station.lat,
+              lng: station.lng,
+              actorRole: "STUDENT",
+              actorName: matchedLeg.student?.fullName || "Sinh viên UniWay",
+            },
+          });
+
+          return {
+            trackingCode: order.trackingCode,
+            newStatus: matchedLeg.legNumber === 1 ? "PICKED_UP" : "IN_TRANSIT",
+            commissionCreditedVnd: commissionVnd,
+            merchantId: order.merchantId,
+            studentId: matchedLeg.studentId,
+            message: `Đã bàn giao Chặng ${matchedLeg.legNumber}/2 đơn ${order.trackingCode} cho Sinh viên! Tự động cộng +${commissionVnd.toLocaleString("vi-VN")}đ hoa hồng vào ví Quầy PUDO.`,
+          };
+        }
+      }
+
+      // 2B. Release Single-hop from PUDO origin counter to Matched Student OR Backup Courier (MATCHED -> PICKED_UP)
+      if (
+        verifiedPurpose === "STUDENT_PICKUP" &&
+        !order.isRelay &&
+        atPickup &&
+        order.status === "MATCHED" &&
+        (order.studentId || order.backupAssigned)
+      ) {
         assertOrderTransition(order.status, "PICKED_UP", "PUDO_RELEASE_STUDENT");
 
         const claimed = await tx.order.updateMany({
@@ -338,7 +699,7 @@ export async function POST(request: Request) {
             pickedUpAt: now,
             currentLat: station.lat,
             currentLng: station.lng,
-            currentLocationLabel: `Sinh viên đã nhận hàng tại Quầy PUDO ${station.shortName}`,
+            currentLocationLabel: `Đã bàn giao lấy hàng tại Quầy PUDO ${station.shortName}`,
           },
         });
         if (claimed.count === 0) {
@@ -367,21 +728,21 @@ export async function POST(request: Request) {
             actorId: user.id,
             actorRole: "PUDO_PARTNER",
             action: "STUDENT_PICKUP",
-            note: `Quầy PUDO ${partnerLabel} bàn giao đơn ${order.trackingCode} cho Sinh viên (+${commissionVnd.toLocaleString("vi-VN")}đ hoa hồng).`,
+            note: `Quầy PUDO ${partnerLabel} bàn giao đơn ${order.trackingCode} cho ${order.backupAssigned ? order.backupCourierName || "Đối tác dự phòng" : "Sinh viên"} (+${commissionVnd.toLocaleString("vi-VN")}đ hoa hồng).`,
           },
         });
         await tx.orderTrackingEvent.create({
           data: {
             orderId: order.id,
             eventCode: "PICKED_UP_ORIGIN",
-            title: `Quầy PUDO ${station.shortName} đã bàn giao hàng cho Sinh viên`,
+            title: `Quầy PUDO ${station.shortName} đã bàn giao hàng cho người vận chuyển`,
             description: note || "Chủ quầy đối tác đã quét QR xác nhận bàn giao kiện nguyên vẹn.",
             locationName: station.name,
             slotNumber: order.pickupSlotCode || "QUAY-01",
             lat: station.lat,
             lng: station.lng,
             actorRole: "STUDENT",
-            actorName: order.student?.fullName || "Sinh viên UniWay",
+            actorName: order.student?.fullName || order.backupCourierName || "Sinh viên UniWay",
           },
         });
 
@@ -391,12 +752,12 @@ export async function POST(request: Request) {
           commissionCreditedVnd: commissionVnd,
           merchantId: order.merchantId,
           studentId: order.studentId,
-          message: `Đã bàn giao đơn ${order.trackingCode} cho Sinh viên! Tự động cộng +${commissionVnd.toLocaleString("vi-VN")}đ hoa hồng vào ví Quầy PUDO.`,
+          message: `Đã bàn giao đơn ${order.trackingCode} cho người vận chuyển! Tự động cộng +${commissionVnd.toLocaleString("vi-VN")}đ hoa hồng vào ví Quầy PUDO.`,
         };
       }
 
-      // 2B. Release from PUDO destination counter to Final Recipient / Proxy (DROPPED_OFF_DEST -> COMPLETED)
-      if (atDropoff && order.status === "DROPPED_OFF_DEST") {
+      // 2C. Release from PUDO destination counter to Final Recipient / Proxy (STRICT: RECIPIENT_PICKUP secret OTP only!)
+      if (verifiedPurpose === "RECIPIENT_PICKUP" && atDropoff && order.status === "DROPPED_OFF_DEST") {
         assertOrderTransition(order.status, "COMPLETED", "PUDO_RELEASE_RECIPIENT");
 
         const isProxy = Boolean(

@@ -7,6 +7,7 @@ import { setSessionCookie } from "@/lib/auth";
 import { calculateAge } from "@/lib/utils";
 import { PARCEL_LIMITS, HANOI_CAMPUS_AREAS } from "@/lib/hanoi-constants";
 import { generateReferralCode } from "@/lib/global-playbook";
+import { checkKioskRateLimit, getClientIp, recordKioskFailure } from "@/lib/rate-limit";
 
 const registerSchema = z.object({
   email: z.string().email("Email không hợp lệ"),
@@ -32,6 +33,16 @@ function maskPhone(phone: string): string {
 
 export async function POST(request: Request) {
   try {
+    const clientIp = getClientIp(request);
+    const rateLimit = checkKioskRateLimit("auth:register", clientIp);
+    if (!rateLimit.allowed) {
+      const mins = Math.max(1, Math.ceil(rateLimit.retryAfterSeconds / 60));
+      return NextResponse.json(
+        { error: `Quá nhiều lượt đăng ký từ thiết bị này. Vui lòng thử lại sau ${mins} phút.` },
+        { status: 429, headers: { "Retry-After": String(rateLimit.retryAfterSeconds) } }
+      );
+    }
+
     const body = await request.json().catch(() => null);
     const parsed = registerSchema.safeParse(body);
     if (!parsed.success) {
@@ -66,11 +77,26 @@ export async function POST(request: Request) {
       );
     }
 
-    if (data.role === "STUDENT" && (!data.universityName || !data.studentCode)) {
+    if (data.role === "STUDENT" && (!data.universityName || !data.studentCode?.trim())) {
       return NextResponse.json(
         { error: "Sinh viên cần cung cấp Trường đại học và Mã số sinh viên để xác thực." },
         { status: 400 }
       );
+    }
+
+    const normalizedStudentCode =
+      data.role === "STUDENT" ? data.studentCode!.trim().toUpperCase() : null;
+    if (normalizedStudentCode) {
+      const dupCode = await prisma.user.findFirst({
+        where: { role: "STUDENT", studentCode: normalizedStudentCode },
+        select: { id: true },
+      });
+      if (dupCode) {
+        return NextResponse.json(
+          { error: `Mã số sinh viên "${normalizedStudentCode}" đã được đăng ký bởi tài khoản khác.` },
+          { status: 409 }
+        );
+      }
     }
 
     if (data.role === "MERCHANT" && !data.shopName) {
@@ -120,11 +146,11 @@ export async function POST(request: Request) {
     }
 
     const isProd = process.env.NODE_ENV === "production";
+    // Restrict studentCardUrl to internal uploaded paths only (prevents SSRF / external untrusted image URLs)
     const resolvedStudentCardUrl =
       data.role === "STUDENT"
         ? data.studentCardUrl &&
           (data.studentCardUrl.startsWith("/api/uploads/student-cards/") ||
-            data.studentCardUrl.startsWith("https://") ||
             (!isProd && data.studentCardUrl.startsWith("/demo/")))
           ? data.studentCardUrl
           : isProd
@@ -134,7 +160,7 @@ export async function POST(request: Request) {
 
     if (data.role === "STUDENT" && isProd && !resolvedStudentCardUrl) {
       return NextResponse.json(
-        { error: "Vui lòng tải ảnh chụp thẻ sinh viên hợp lệ để gửi xác thực." },
+        { error: "Vui lòng tải ảnh chụp thẻ sinh viên hợp lệ trực tiếp qua biểu mẫu tải ảnh." },
         { status: 400 }
       );
     }
@@ -149,7 +175,7 @@ export async function POST(request: Request) {
         dob: dobDate,
         universityName: data.role === "STUDENT" ? data.universityName : null,
         campusArea: data.campusArea || HANOI_CAMPUS_AREAS[0].key,
-        studentCode: data.role === "STUDENT" ? data.studentCode : null,
+        studentCode: normalizedStudentCode,
         studentCardUrl: resolvedStudentCardUrl,
         studentIdVerified: false,
         verificationStatus: data.role === "STUDENT" ? "PENDING" : "VERIFIED",
@@ -163,6 +189,7 @@ export async function POST(request: Request) {
       },
     });
 
+    recordKioskFailure("auth:register", clientIp);
     setSessionCookie(user.id, user.role);
 
     return NextResponse.json(

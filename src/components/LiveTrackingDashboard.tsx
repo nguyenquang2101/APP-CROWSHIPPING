@@ -272,6 +272,8 @@ export function LiveTrackingDashboard({ portal, onToast }: LiveTrackingDashboard
         } else {
           setSelectedOrderId(null);
         }
+      } catch {
+        // Keep last live snapshot during transient network hiccups
       } finally {
         setLoading(false);
         setRefreshing(false);

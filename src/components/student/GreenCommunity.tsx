@@ -132,7 +132,8 @@ export function Achievement({ data }: { data: StudentDashboardData }) {
     [busy, setBusy] = useState(false);
   const { user } = data;
   const tier = user.trustTier === "GOLD" ? "Vàng" : user.trustTier === "SILVER" ? "Bạc" : "Đồng";
-  const code = user.referralCode || data.referralSummary?.referralCode || "Chưa có mã";
+  const rawReferralCode = user.referralCode || data.referralSummary?.referralCode || "";
+  const code = rawReferralCode || "Chưa có mã";
   const kg = user.totalCo2Saved.toLocaleString("vi-VN", { maximumFractionDigits: 2 });
   const text =
     "UniWay · " +
@@ -235,9 +236,10 @@ export function Achievement({ data }: { data: StudentDashboardData }) {
             variant="outline"
             onClick={async () => {
               try {
-                await navigator.clipboard.writeText(
-                  text + " · " + location.origin + "/login?ref=" + encodeURIComponent(code),
-                );
+                const shareLink = rawReferralCode
+                  ? `${location.origin}/login?ref=${encodeURIComponent(rawReferralCode)}`
+                  : `${location.origin}/login`;
+                await navigator.clipboard.writeText(`${text} · ${shareLink}`);
                 notify("Đã sao chép lời chia sẻ.");
               } catch {
                 notify(text);

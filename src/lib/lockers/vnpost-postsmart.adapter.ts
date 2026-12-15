@@ -134,9 +134,17 @@ export class VnPostSmartAdapter implements LockerProviderAdapter {
   }
 
   async handleProviderWebhook(params: { headers: Headers; rawBody: string }) {
-    const expectedKey = process.env.VNPOST_WEBHOOK_APIKEY;
-    const providedKey = params.headers.get("x-vnpost-apikey");
-    const verified = !expectedKey || providedKey === expectedKey;
+    const expectedKey = process.env.VNPOST_WEBHOOK_APIKEY?.trim() || "";
+    const providedKey = params.headers.get("x-vnpost-apikey")?.trim() || "";
+    const verified = expectedKey
+      ? Boolean(
+          providedKey &&
+            crypto.timingSafeEqual(
+              crypto.createHash("sha256").update(providedKey).digest(),
+              crypto.createHash("sha256").update(expectedKey).digest(),
+            ),
+        )
+      : process.env.NODE_ENV !== "production";
     const body = JSON.parse(params.rawBody) as {
       event?: string;
       trackingRef?: string;

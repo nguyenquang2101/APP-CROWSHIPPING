@@ -6,16 +6,46 @@ import { Workspace } from "@/components/Workspace";
 import type { LucideIcon } from "lucide-react";
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { LiveTrackingDashboard } from "@/components/LiveTrackingDashboard";
-import { CreateOrderTab } from "@/components/merchant/CreateOrderTab";
-import { BulkCsvTab } from "@/components/merchant/BulkCsvTab";
-import { IntegrationsTab } from "@/components/merchant/IntegrationsTab";
-import { MerchantOrdersTab } from "@/components/merchant/MerchantOrdersTab";
-import { MerchantWalletTab } from "@/components/merchant/MerchantWalletTab";
-import { MerchantIncidentsTab } from "@/components/merchant/MerchantIncidentsTab";
-import { PrintSealModal } from "@/components/merchant/PrintSealModal";
 import { MerchantOnboardingLayer } from "@/components/onboarding/MerchantOnboardingLayer";
 import type { MerchantDashboardData, MerchantOrderItem } from "@/components/merchant/types";
+
+const TabSkeleton = () => (
+  <div className="space-y-3 py-4">
+    <div className="h-24 rounded-2xl bg-secondary animate-pulse" />
+    <div className="h-64 rounded-2xl bg-secondary animate-pulse" />
+  </div>
+);
+
+const CreateOrderTab = dynamic(
+  () => import("@/components/merchant/CreateOrderTab").then((m) => m.CreateOrderTab),
+  { loading: TabSkeleton }
+);
+const BulkCsvTab = dynamic(
+  () => import("@/components/merchant/BulkCsvTab").then((m) => m.BulkCsvTab),
+  { loading: TabSkeleton }
+);
+const IntegrationsTab = dynamic(
+  () => import("@/components/merchant/IntegrationsTab").then((m) => m.IntegrationsTab),
+  { loading: TabSkeleton }
+);
+const MerchantOrdersTab = dynamic(
+  () => import("@/components/merchant/MerchantOrdersTab").then((m) => m.MerchantOrdersTab),
+  { loading: TabSkeleton }
+);
+const MerchantWalletTab = dynamic(
+  () => import("@/components/merchant/MerchantWalletTab").then((m) => m.MerchantWalletTab),
+  { loading: TabSkeleton }
+);
+const MerchantIncidentsTab = dynamic(
+  () => import("@/components/merchant/MerchantIncidentsTab").then((m) => m.MerchantIncidentsTab),
+  { loading: TabSkeleton }
+);
+const PrintSealModal = dynamic(
+  () => import("@/components/merchant/PrintSealModal").then((m) => m.PrintSealModal),
+  { ssr: false }
+);
 import type { MapLocker } from "@/components/map/HanoiTransitMap";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -91,19 +121,31 @@ export default function MerchantWorkspace({
     if (initialAccess) void loadData();
   }, [initialAccess, loadData]);
 
-  function showToast(msg: string) {
+  const showToast = useCallback((msg: string) => {
     setToast(msg);
     setTimeout(() => setToast((prev) => (prev === msg ? null : prev)), 5500);
-  }
+  }, []);
+
+  const handleSwitchToCreate = useCallback(() => {
+    setActiveTab("create");
+  }, []);
 
   async function handleDemoMerchant() {
     setLoading(true);
-    await fetch("/api/auth/demo-switch", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ role: "MERCHANT" }),
-    });
-    await loadData();
+    try {
+      const res = await fetch("/api/auth/demo-switch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role: "MERCHANT" }),
+      });
+      if (!res.ok) {
+        setLoading(false);
+        return;
+      }
+      await loadData();
+    } catch {
+      setLoading(false);
+    }
   }
 
   async function handleQuickDeposit(order: MerchantOrderItem) {
@@ -257,12 +299,6 @@ export default function MerchantWorkspace({
           </div>
         )}
 
-        <MerchantOnboardingLayer
-          userId={data.user.id}
-          onSwitchToCreate={() => setActiveTab("create")}
-          onShowToast={showToast}
-        />
-
         {/* Tab Views */}
         {activeTab === "live" && <LiveTrackingDashboard portal="MERCHANT" onToast={showToast} />}
 
@@ -270,6 +306,7 @@ export default function MerchantWorkspace({
           <CreateOrderTab
             lockers={lockers}
             walletBalance={data.user.walletBalance}
+            allowDemoPhotos={allowDemoPhotos}
             onCreated={async (order, message) => {
               showToast(message);
               await loadData();
@@ -316,6 +353,12 @@ export default function MerchantWorkspace({
 
         {activeTab === "incidents" && <MerchantIncidentsTab incidents={data.incidents} />}
       </Workspace>
+
+      <MerchantOnboardingLayer
+        userId={data.user.id}
+        onSwitchToCreate={handleSwitchToCreate}
+        onShowToast={showToast}
+      />
 
       {/* Printable QR Seal & Origin Deposit Modal */}
       {printOrder && (

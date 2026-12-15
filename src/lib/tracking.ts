@@ -79,7 +79,7 @@ export function deriveLivePickupState(
     }
     return "WAITING_PICKUP";
   }
-  if (["MATCHED", "PICKED_UP", "IN_TRANSIT"].includes(order.status)) {
+  if (["MATCHED", "PICKED_UP", "IN_TRANSIT", "REROUTING_FALLBACK"].includes(order.status)) {
     return "IN_TRANSIT";
   }
   return "OTHER";
@@ -251,9 +251,12 @@ export function buildPickupReminderMessage(params: {
   recipientOtp: string;
   pickupDeadlineAt?: Date | string | null;
   trackUrl: string;
+  integrationMode?: string | null;
+  operatingHours?: string | null;
 }): string {
   const deadlineText = params.pickupDeadlineAt
     ? new Date(params.pickupDeadlineAt).toLocaleString("vi-VN", {
+        timeZone: "Asia/Ho_Chi_Minh",
         hour: "2-digit",
         minute: "2-digit",
         day: "2-digit",
@@ -261,11 +264,16 @@ export function buildPickupReminderMessage(params: {
       })
     : "trong 48 giờ";
 
+  const isPudo = params.integrationMode === "PUDO_COUNTER";
+  const hoursNote = isPudo
+    ? `trong khung giờ ${params.operatingHours || "06:30–21:30"}`
+    : "24/7";
+
   return [
-    `[UniWay Smart Locker] Chào ${params.recipientName}, kiện hàng "${params.itemTitle}" (Mã ${params.trackingCode}) đang chờ bạn nhận 24/7 tại:`,
-    `📍 ${params.lockerName} — ${params.lockerAddress}${params.slotCode ? ` (Ngăn ${params.slotCode})` : ""}`,
-    `🔑 Mã OTP 6 số mở tủ: ${params.recipientOtp}`,
-    `⏰ Hạn chót giữ tủ miễn phí: ${deadlineText}`,
-    `🔗 Xem bản đồ & mở tủ / ủy quyền nhận hộ: ${params.trackUrl}`,
+    `[UniWay] Chào ${params.recipientName}, kiện hàng "${params.itemTitle}" (Mã ${params.trackingCode}) đang chờ bạn nhận ${hoursNote} tại:`,
+    `📍 ${params.lockerName} — ${params.lockerAddress}${params.slotCode ? ` (${isPudo ? "Kệ" : "Ngăn"} ${params.slotCode})` : ""}`,
+    `🔑 Mã OTP 6 số ${isPudo ? "đọc cho nhân viên quầy" : "mở tủ"}: ${params.recipientOtp}`,
+    `⏰ Hạn chót giữ đồ miễn phí: ${deadlineText} (giờ VN)`,
+    `🔗 Xem bản đồ & lấy hàng / ủy quyền nhận hộ: ${params.trackUrl}`,
   ].join("\n");
 }

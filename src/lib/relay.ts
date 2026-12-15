@@ -110,15 +110,9 @@ export function buildLegSummary(
     stationCount = Math.max(2, Math.min(9, Math.round(distKm * 1.2)));
   }
 
-  const legPricing = calculateRewardAndFee({
-    transitMode,
-    stationCount,
-    weightKg,
-    peakLevel,
-  });
-
-  // Cap relay leg reward cleanly between 18,000 and 21,000 VND so total stays affordable
-  const rewardVnd = Math.max(18000, Math.min(21000, legPricing.rewardVnd));
+  // Align relay leg reward with canonical pricing.ts (18,000đ per leg = 36,000đ total for 2-hop relay)
+  const rewardVnd = 18000;
+  void calculateRewardAndFee;
 
   return {
     legNumber,

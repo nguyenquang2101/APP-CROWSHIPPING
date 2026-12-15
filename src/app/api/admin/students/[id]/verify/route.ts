@@ -30,7 +30,13 @@ export async function PATCH(
       return NextResponse.json({ error: "Không tìm thấy hồ sơ sinh viên" }, { status: 404 });
     }
 
-    if (parsed.data.decision === "VERIFIED" && student.dob) {
+    if (parsed.data.decision === "VERIFIED") {
+      if (!student.dob) {
+        return NextResponse.json(
+          { error: "Không thể phê duyệt: Sinh viên chưa cung cấp ngày sinh để xác minh đủ 18 tuổi." },
+          { status: 400 }
+        );
+      }
       const age = calculateAge(student.dob);
       if (age < PARCEL_LIMITS.MIN_STUDENT_AGE) {
         return NextResponse.json(

@@ -59,7 +59,10 @@ export async function POST(request: Request, { params }: { params: { id: string 
         include: {
           pickupLocker: true,
           dropoffLocker: true,
-          legs: true,
+          legs: {
+            include: { originLocker: true, destLocker: true },
+            orderBy: { legNumber: "asc" },
+          },
         },
       });
 
@@ -71,45 +74,71 @@ export async function POST(request: Request, { params }: { params: { id: string 
         ? order.legs.find(
             (l) =>
               l.studentId === user.id &&
-              (faultStage === "ORIGIN_LOCKER"
-                ? l.status === "MATCHED"
-                : ["PICKED_UP", "IN_TRANSIT"].includes(l.status)),
+              (faultStage === "ORIGIN_LOCKER" ? l.status === "MATCHED" : l.status === "IN_TRANSIT"),
           )
         : null;
 
-      if (order.studentId !== user.id && !activeLeg) {
-        throw new HttpError(403, "Bạn không phải sinh viên đang đảm nhận đơn hàng này.");
-      }
-
-      const validStatuses =
-        faultStage === "ORIGIN_LOCKER" ? ["MATCHED"] : ["PICKED_UP", "IN_TRANSIT"];
-      if (!validStatuses.includes(order.status) && !activeLeg) {
-        throw new HttpError(
-          409,
-          "Trạng thái đơn hàng không phù hợp thao tác báo sự cố cho giai đoạn này.",
-        );
+      if (order.isRelay) {
+        if (!activeLeg) {
+          const pickedLeg =
+            faultStage === "DEST_LOCKER"
+              ? order.legs.find((l) => l.studentId === user.id && l.status === "PICKED_UP")
+              : null;
+          if (pickedLeg) {
+            throw new HttpError(
+              409,
+              "Vui lòng hoàn tất Bước 2 (chụp ảnh kiểm tra tem niêm phong Mốc 2) trước khi báo sự cố tủ đích.",
+            );
+          }
+          throw new HttpError(403, "Bạn không phải sinh viên đang đảm nhận chặng tiếp sức này.");
+        }
+      } else {
+        if (order.studentId !== user.id) {
+          throw new HttpError(403, "Bạn không phải sinh viên đang đảm nhận đơn hàng này.");
+        }
+        if (faultStage === "DEST_LOCKER" && order.status === "PICKED_UP") {
+          throw new HttpError(
+            409,
+            "Vui lòng hoàn tất Bước 2 (chụp ảnh kiểm tra tem niêm phong Mốc 2) trước khi báo sự cố tủ đích.",
+          );
+        }
+        const validStatuses = faultStage === "ORIGIN_LOCKER" ? ["MATCHED"] : ["IN_TRANSIT"];
+        if (!validStatuses.includes(order.status)) {
+          throw new HttpError(
+            409,
+            "Trạng thái đơn hàng không phù hợp thao tác báo sự cố cho giai đoạn này.",
+          );
+        }
       }
 
       // ======================================================================
       // CASE A: ORIGIN_LOCKER (MATCHED) — Student has NOT taken physical custody
       // Safe to release studentId immediately + credit +5,000đ travel stipend
+      // Supports single-hop AND Relay Leg 1 / Leg 2
       // ======================================================================
       if (faultStage === "ORIGIN_LOCKER") {
         assertOrderTransition(order.status, "INCIDENT", "EMERGENCY_RELEASE_ORIGIN");
-        const targetLocker = order.pickupLocker;
-        const targetSlotCode = order.pickupSlotCode || "S01";
+        const targetLocker = activeLeg ? activeLeg.originLocker : order.pickupLocker;
+        const targetSlotCode = activeLeg?.pickupSlotCode || order.pickupSlotCode || "S01";
 
+        const existingStipend = await tx.walletTransaction.count({
+          where: { userId: user.id, orderId: order.id, type: "WAIT_STIPEND" },
+        });
+        if (existingStipend > 0) {
+          throw new HttpError(409, "Bạn đã nhận phụ cấp giải phóng khẩn cấp cho đơn hàng này trước đó.");
+        }
+
+        const expectedOrderStatus = activeLeg && activeLeg.legNumber === 2 ? "IN_TRANSIT" : "MATCHED";
         const released = await tx.order.updateMany({
           where: {
             id: order.id,
-            status: "MATCHED",
-            stipendPaidVnd: 0,
+            status: expectedOrderStatus,
           },
           data: {
             status: "INCIDENT",
-            studentId: null,
+            ...(activeLeg && activeLeg.legNumber === 2 ? {} : { studentId: null }),
             gpsActive: false,
-            stipendPaidVnd: EMERGENCY_RELEASE_STIPEND_VND,
+            stipendPaidVnd: { increment: EMERGENCY_RELEASE_STIPEND_VND },
             currentLat: targetLocker.lat,
             currentLng: targetLocker.lng,
             currentLocationLabel: `Giải phóng khẩn cấp (Lỗi tủ đi) tại ${targetLocker.shortName}`,
@@ -121,8 +150,8 @@ export async function POST(request: Request, { params }: { params: { id: string 
         }
 
         if (activeLeg) {
-          await tx.orderLeg.update({
-            where: { id: activeLeg.id },
+          await tx.orderLeg.updateMany({
+            where: { id: activeLeg.id, studentId: user.id, status: "MATCHED" },
             data: { status: "WAITING", studentId: null },
           });
         }
@@ -212,15 +241,15 @@ export async function POST(request: Request, { params }: { params: { id: string 
       }
 
       // ======================================================================
-      // CASE B: DEST_LOCKER (PICKED_UP / IN_TRANSIT) — Student STILL HOLDS THE PARCEL!
+      // CASE B: DEST_LOCKER (IN_TRANSIT) — Student STILL HOLDS THE PARCEL!
       // CRITICAL P0-03 FIX:
       // 1. NEVER clear studentId and NEVER turn off GPS while parcel is in student's hands!
       // 2. Assign nearest active fallback locker/PUDO -> transition to REROUTING_FALLBACK.
       // 3. +5,000đ reroute stipend is paid ONLY upon verified dropoff into fallback locker!
       // ======================================================================
       assertOrderTransition(order.status, "REROUTING_FALLBACK", "EMERGENCY_REROUTE_DEST");
-      const targetLocker = order.dropoffLocker;
-      const targetSlotCode = order.dropoffSlotCode || "M01";
+      const targetLocker = activeLeg ? activeLeg.destLocker : order.dropoffLocker;
+      const targetSlotCode = activeLeg?.dropoffSlotCode || order.dropoffSlotCode || "M01";
 
       const candidateFallbacks = await tx.smartLocker.findMany({
         where: {
@@ -245,8 +274,8 @@ export async function POST(request: Request, { params }: { params: { id: string 
       const rerouted = await tx.order.updateMany({
         where: {
           id: order.id,
-          studentId: user.id,
-          status: { in: ["PICKED_UP", "IN_TRANSIT"] },
+          ...(activeLeg ? {} : { studentId: user.id }),
+          status: "IN_TRANSIT",
         },
         data: {
           status: "REROUTING_FALLBACK",
@@ -263,6 +292,22 @@ export async function POST(request: Request, { params }: { params: { id: string 
 
       if (rerouted.count === 0) {
         throw new HttpError(409, "Đơn hàng đã được chuyển hướng trước đó.");
+      }
+
+      // If Relay Leg 1 Transfer Hub failed, reroute both Leg 1 dest & Leg 2 origin cleanly to fallback hub
+      if (activeLeg && activeLeg.legNumber === 1 && bestFallback) {
+        await tx.orderLeg.update({
+          where: { id: activeLeg.id },
+          data: { destLockerId: bestFallback.id },
+        });
+        await tx.orderLeg.updateMany({
+          where: { orderId: order.id, legNumber: 2, status: "WAITING" },
+          data: { originLockerId: bestFallback.id },
+        });
+        await tx.order.update({
+          where: { id: order.id },
+          data: { transferLockerId: bestFallback.id },
+        });
       }
 
       await tx.orderCheckpoint.create({

@@ -59,6 +59,7 @@ export async function GET() {
         totalCo2Saved: true,
         completedOrders: true,
         ratingAvg: true,
+        isDemoAccount: true,
       },
     });
 
@@ -70,7 +71,7 @@ export async function GET() {
       activeRelayLegs,
       completedOrders,
       transactions,
-      allStudents,
+      campusGroups,
       allActiveLockers,
       invitedFriends,
     ] = await Promise.all([
@@ -80,16 +81,29 @@ export async function GET() {
         orderBy: { createdAt: "desc" },
       }),
       prisma.order.findMany({
-        where: { isRelay: false, status: "DEPOSITED_ORIGIN", studentId: null },
+        where: {
+          isRelay: false,
+          status: "DEPOSITED_ORIGIN",
+          studentId: null,
+          pickupLocker: { status: "ACTIVE" },
+          dropoffLocker: { status: "ACTIVE" },
+        },
         include: {
           pickupLocker: true,
           dropoffLocker: true,
           merchant: { select: { shopName: true, fullName: true } },
         },
         orderBy: { createdAt: "desc" },
+        take: 80,
       }),
       prisma.orderLeg.findMany({
-        where: { status: "OPEN", studentId: null },
+        where: {
+          status: "OPEN",
+          studentId: null,
+          originLocker: { status: "ACTIVE" },
+          destLocker: { status: "ACTIVE" },
+          order: { status: { in: ["DEPOSITED_ORIGIN", "IN_TRANSIT"] } },
+        },
         include: {
           originLocker: true,
           destLocker: true,
@@ -100,6 +114,7 @@ export async function GET() {
           },
         },
         orderBy: { createdAt: "desc" },
+        take: 60,
       }),
       prisma.order.findMany({
         where: {
@@ -118,7 +133,8 @@ export async function GET() {
       prisma.orderLeg.findMany({
         where: {
           studentId: user.id,
-          status: { in: ["MATCHED", "PICKED_UP", "IN_TRANSIT", "REROUTING_FALLBACK"] },
+          status: { in: ["MATCHED", "PICKED_UP", "IN_TRANSIT"] },
+          order: { status: { notIn: ["CANCELLED", "INCIDENT", "REJECTED_AT_PICKUP"] } },
         },
         include: {
           originLocker: true,
@@ -148,13 +164,11 @@ export async function GET() {
         orderBy: { createdAt: "desc" },
         take: 25,
       }),
-      prisma.user.findMany({
+      prisma.user.groupBy({
+        by: ["campusArea"],
         where: { role: "STUDENT" },
-        select: {
-          campusArea: true,
-          totalCo2Saved: true,
-          completedOrders: true,
-        },
+        _count: { _all: true },
+        _sum: { totalCo2Saved: true, completedOrders: true },
       }),
       prisma.smartLocker.findMany({
         where: { status: "ACTIVE" },
@@ -182,6 +196,8 @@ export async function GET() {
         ? user.activeShiftLine
         : null;
 
+    const activeLockerById = new Map(allActiveLockers.map((l) => [l.id, l]));
+
     // Map Active Relay Legs into activeOrders seamlessly (compute before feed so 2-state bundling knows active state)
     const activeRelayMapped = activeRelayLegs.map((leg) => ({
       ...leg.order,
@@ -201,23 +217,37 @@ export async function GET() {
       otpPickup: leg.otpPickup,
       qrDropoffCode: leg.qrDropoffCode,
       otpDropoff: leg.otpDropoff,
-      status: leg.status,
+      status:
+        leg.order.status === "REROUTING_FALLBACK" && leg.status === "IN_TRANSIT"
+          ? "REROUTING_FALLBACK"
+          : leg.status,
     }));
 
     const activeOrders = [...activeSingleOrders, ...activeRelayMapped].map((order) => {
       const { externalPickupCode, externalDropoffCode, ...safeOrder } = order;
+      const fallbackLocker =
+        order.status === "REROUTING_FALLBACK" && order.fallbackLockerId
+          ? (activeLockerById.get(order.fallbackLockerId) ?? null)
+          : null;
+      const effectiveDropoffLocker = fallbackLocker ?? order.dropoffLocker;
+      // Only decrypt BYOL pickup PIN when the current leg's origin station is actually PASSTHROUGH_BYOL
       const decryptedExternalPickupCode =
-        externalPickupCode && ["MATCHED", "PICKED_UP"].includes(order.status)
+        externalPickupCode &&
+        order.pickupLocker.integrationMode === "PASSTHROUGH_BYOL" &&
+        ["MATCHED", "PICKED_UP"].includes(order.status)
           ? decryptAccessCode(externalPickupCode)
           : null;
       return {
         ...safeOrder,
-        hasExternalPickupCode: Boolean(externalPickupCode),
+        fallbackLocker,
+        hasExternalPickupCode: Boolean(
+          externalPickupCode && order.pickupLocker.integrationMode === "PASSTHROUGH_BYOL",
+        ),
         hasExternalDropoffCode: Boolean(externalDropoffCode),
         decryptedExternalPickupCode,
         stationRoute: buildStationRoute({
           pickupLocker: order.pickupLocker,
-          dropoffLocker: order.dropoffLocker,
+          dropoffLocker: effectiveDropoffLocker,
           allLockers: allActiveLockers,
           currentLat: order.currentLat,
           currentLng: order.currentLng,
@@ -264,20 +294,30 @@ export async function GET() {
           stationOrder: active.pickupLocker.stationOrder ?? 50,
         });
       }
+      const targetDrop = active.fallbackLocker ?? active.dropoffLocker;
       rawStops.push({
         sequence: 0,
         action: "DROPOFF",
         orderId: active.id,
         trackingCode: active.trackingCode,
-        lockerCode: active.dropoffLocker.code,
-        lockerShortName: active.dropoffLocker.shortName,
-        provider: active.dropoffLocker.provider,
-        stationOrder: active.dropoffLocker.stationOrder ?? 90,
+        lockerCode: targetDrop.code,
+        lockerShortName: targetDrop.shortName,
+        provider: targetDrop.provider,
+        stationOrder: targetDrop.stationOrder ?? 90,
       });
     }
+    // Sort respecting travel direction along Metro lines (ascending vs descending stationOrder)
+    const directionDelta = activeOrders.reduce((acc, active) => {
+      const dest = active.fallbackLocker ?? active.dropoffLocker;
+      if (active.pickupLocker.stationOrder != null && dest.stationOrder != null) {
+        return acc + (dest.stationOrder - active.pickupLocker.stationOrder);
+      }
+      return acc;
+    }, 0);
+    const sortDir = directionDelta < 0 ? -1 : 1;
     rawStops.sort((a, b) => {
       if (a.action !== b.action) return a.action === "PICKUP" ? -1 : 1;
-      return a.stationOrder - b.stationOrder;
+      return (a.stationOrder - b.stationOrder) * sortDir;
     });
     const bundledRouteStops = rawStops.map((s, idx) => ({ ...s, sequence: idx + 1 }));
 
@@ -414,26 +454,17 @@ export async function GET() {
         )
         .slice(0, 5);
       if (matches.length) {
-        const keys = matches.map((o) => "route:" + user.id + ":" + o.id);
-        const known = await prisma.notification.findMany({
-          where: { id: { in: keys } },
-          select: { id: true },
+        await prisma.notification.createMany({
+          data: matches.map((order) => ({
+            id: "route:" + user.id + ":" + order.id,
+            userId: user.id,
+            orderId: order.id,
+            type: "ROUTE_MATCH",
+            title: "Đơn cùng tuyến · " + order.trackingCode,
+            message: order.pickupLocker.shortName + " → " + order.dropoffLocker.shortName,
+          })),
+          skipDuplicates: true,
         });
-        for (const [i, order] of Array.from(matches.entries())) {
-          if (known.some((n) => n.id === keys[i])) continue;
-          await prisma.notification.upsert({
-            where: { id: keys[i] },
-            update: {},
-            create: {
-              id: keys[i],
-              userId: user.id,
-              orderId: order.id,
-              type: "ROUTE_MATCH",
-              title: "Đơn cùng tuyến · " + order.trackingCode,
-              message: order.pickupLocker.shortName + " → " + order.dropoffLocker.shortName,
-            },
-          });
-        }
       }
     }
     const eligibleBundleCandidate = feedOrders.find(
@@ -443,13 +474,12 @@ export async function GET() {
         o.weightKg <= remainingWeightKg,
     );
 
-    // 4-Area Green Hanoi Campus Leaderboard
+    // 4-Area Green Hanoi Campus Leaderboard (SQL groupBy instead of full student table scan)
+    const campusMap = new Map(campusGroups.map((g) => [g.campusArea ?? "", g]));
     const areaLeaderboard = HANOI_CAMPUS_AREAS.map((area) => {
-      const members = allStudents.filter((s) => s.campusArea === area.key);
-      const totalCo2 = Number(
-        members.reduce((acc, m) => acc + (m.totalCo2Saved || 0), 0).toFixed(2),
-      );
-      const totalOrders = members.reduce((acc, m) => acc + (m.completedOrders || 0), 0);
+      const agg = campusMap.get(area.key);
+      const totalCo2 = Number((agg?._sum.totalCo2Saved ?? 0).toFixed(2));
+      const totalOrders = agg?._sum.completedOrders ?? 0;
       return {
         areaKey: area.key,
         name: area.name,
@@ -457,7 +487,7 @@ export async function GET() {
         color: area.color,
         totalCo2Kg: totalCo2,
         totalOrders,
-        studentCount: members.length,
+        studentCount: agg?._count._all ?? 0,
       };
     }).sort((a, b) => b.totalCo2Kg - a.totalCo2Kg);
 

@@ -122,6 +122,8 @@ export function AdminIncidentsTab({ incidents, onRefresh, onToast }: AdminIncide
       } else {
         alert(json.error || "Không thể chốt phán quyết phân xử");
       }
+    } catch {
+      alert("Lỗi kết nối khi chốt phán quyết. Vui lòng thử lại.");
     } finally {
       setExecuting(false);
     }
@@ -441,7 +443,7 @@ export function AdminIncidentsTab({ incidents, onRefresh, onToast }: AdminIncide
                             <label className="block font-bold text-slate-800">
                               2. Chọn Mức độ hư hại thực tế (%):
                             </label>
-                            <div className="grid grid-cols-6 gap-1.5">
+                            <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
                               {DAMAGE_PERCENT_STEPS.map((pct) => (
                                 <button
                                   key={pct}
@@ -463,7 +465,7 @@ export function AdminIncidentsTab({ incidents, onRefresh, onToast }: AdminIncide
                           <div className="rounded-xl bg-slate-900 text-white p-3.5 space-y-2.5">
                             <div className="grid sm:grid-cols-3 gap-3">
                               <div>
-                                <p className="text-xs text-muted-foreground">
+                                <p className="text-xs text-slate-300">
                                   Quỹ Bảo vệ đền Ví Shop
                                 </p>
                                 <p className="text-xl font-extrabold text-emerald-400">
@@ -474,7 +476,7 @@ export function AdminIncidentsTab({ incidents, onRefresh, onToast }: AdminIncide
                                 </p>
                               </div>
                               <div>
-                                <p className="text-xs text-muted-foreground">Xử lý Ví Sinh viên</p>
+                                <p className="text-xs text-slate-300">Xử lý Ví Sinh viên</p>
                                 <p className="text-sm font-extrabold text-white mt-0.5">
                                   {calculated.restoreStudentReward
                                     ? "Hoàn nguyên 100% tiền công · 0đ phạt"
@@ -482,12 +484,12 @@ export function AdminIncidentsTab({ incidents, onRefresh, onToast }: AdminIncide
                                 </p>
                                 <p className="text-xs text-slate-300 mt-0.5">
                                   {calculated.freezeStudentKyc
-                                    ? "Đóng băng & Khóa KYC vĩnh viễn"
+                                    ? "Đóng băng & Khóa xác thực vĩnh viễn"
                                     : "Bảo vệ SV khỏi đền bù quá khả năng"}
                                 </p>
                               </div>
                               <div>
-                                <p className="text-xs text-muted-foreground">
+                                <p className="text-xs text-slate-300">
                                   Điểm Uy tín Sinh viên
                                 </p>
                                 <p

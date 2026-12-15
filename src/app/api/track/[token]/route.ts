@@ -22,81 +22,88 @@ export async function GET(request: Request, { params }: { params: { token: strin
     const { searchParams } = new URL(request.url);
     const last4Param = (searchParams.get("last4") || "").replace(/\D/g, "").slice(-4);
 
-    // Match secret recipientPickupToken (exact or lowercase legacy) OR public trackingCode
-    const order = await prisma.order.findFirst({
-      where: {
-        OR: [
-          { recipientPickupToken: raw },
-          { recipientPickupToken: raw.toLowerCase() },
-          { trackingCode: raw.toUpperCase() },
-        ],
-      },
-      include: {
-        pickupLocker: true,
-        dropoffLocker: true,
-        transferLocker: true,
-        merchant: {
-          select: { shopName: true, fullName: true },
+    // Match secret recipientPickupToken (exact or lowercase legacy) OR public trackingCode in parallel with auth & lockers
+    const [order, currentUser, allActiveLockers] = await Promise.all([
+      prisma.order.findFirst({
+        where: {
+          OR: [
+            { recipientPickupToken: raw },
+            { recipientPickupToken: raw.toLowerCase() },
+            { trackingCode: raw.toUpperCase() },
+          ],
         },
-        student: {
-          select: { fullName: true, universityName: true, ratingAvg: true },
-        },
-        legs: {
-          include: {
-            originLocker: { select: { code: true, shortName: true, name: true } },
-            destLocker: { select: { code: true, shortName: true, name: true } },
-            student: { select: { fullName: true, universityName: true } },
+        include: {
+          pickupLocker: true,
+          dropoffLocker: true,
+          transferLocker: true,
+          merchant: {
+            select: { shopName: true, fullName: true },
           },
-          orderBy: { legNumber: "asc" },
-        },
-        returnOrders: {
-          select: {
-            id: true,
-            trackingCode: true,
-            recipientPickupToken: true,
-            status: true,
-            createdAt: true,
+          student: {
+            select: { fullName: true, universityName: true, ratingAvg: true },
+          },
+          legs: {
+            include: {
+              originLocker: { select: { code: true, shortName: true, name: true } },
+              destLocker: { select: { code: true, shortName: true, name: true } },
+              student: { select: { fullName: true, universityName: true } },
+            },
+            orderBy: { legNumber: "asc" },
+          },
+          returnOrders: {
+            select: {
+              id: true,
+              trackingCode: true,
+              recipientPickupToken: true,
+              status: true,
+              createdAt: true,
+            },
+          },
+          parentOrder: {
+            select: {
+              trackingCode: true,
+              recipientPickupToken: true,
+            },
+          },
+          lockerAuditLogs: {
+            include: {
+              locker: { select: { code: true, shortName: true } },
+              actor: { select: { fullName: true, role: true } },
+            },
+            orderBy: { createdAt: "asc" },
+          },
+          checkpoints: {
+            orderBy: { capturedAt: "asc" },
+          },
+          trackingEvents: {
+            orderBy: { createdAt: "asc" },
+          },
+          locationPings: {
+            orderBy: { recordedAt: "asc" },
+            take: 200,
+          },
+          incidentReports: {
+            select: {
+              id: true,
+              type: true,
+              status: true,
+              faultParty: true,
+              damagePercent: true,
+              compensationAmountVnd: true,
+              resolutionSummary: true,
+              resolvedAt: true,
+              createdAt: true,
+            },
+            orderBy: { createdAt: "desc" },
           },
         },
-        parentOrder: {
-          select: {
-            trackingCode: true,
-            recipientPickupToken: true,
-          },
-        },
-        lockerAuditLogs: {
-          include: {
-            locker: { select: { code: true, shortName: true } },
-            actor: { select: { fullName: true, role: true } },
-          },
-          orderBy: { createdAt: "asc" },
-        },
-        checkpoints: {
-          orderBy: { capturedAt: "asc" },
-        },
-        trackingEvents: {
-          orderBy: { createdAt: "asc" },
-        },
-        locationPings: {
-          orderBy: { recordedAt: "asc" },
-          take: 200,
-        },
-        incidentReports: {
-          select: {
-            id: true,
-            type: true,
-            status: true,
-            faultParty: true,
-            damagePercent: true,
-            compensationAmountVnd: true,
-            resolutionSummary: true,
-            resolvedAt: true,
-            createdAt: true,
-          },
-          orderBy: { createdAt: "desc" },
-        },
-      },
-    });
+      }),
+      getCurrentUser(),
+      prisma.smartLocker.findMany({
+        where: { status: "ACTIVE" },
+        orderBy: [{ type: "asc" }, { stationOrder: "asc" }],
+      }),
+    ]);
 
     if (!order) {
       return NextResponse.json(
@@ -105,7 +112,6 @@ export async function GET(request: Request, { params }: { params: { token: strin
       );
     }
 
-    const currentUser = await getCurrentUser();
     const matchedBySecretToken =
       order.recipientPickupToken === raw ||
       order.recipientPickupToken.toLowerCase() === raw.toLowerCase();
@@ -138,10 +144,9 @@ export async function GET(request: Request, { params }: { params: { token: strin
     const isVerifiedRecipient = matchedBySecretToken || verifiedByPhoneLast4 || isOwnerOrAdmin;
     const phoneVerificationFailed = last4Param.length === 4 && !verifiedByPhoneLast4;
 
-    const allActiveLockers = await prisma.smartLocker.findMany({
-      where: { status: "ACTIVE" },
-      orderBy: [{ type: "asc" }, { stationOrder: "asc" }],
-    });
+    const fallbackLocker = order.fallbackLockerId
+      ? (allActiveLockers.find((l) => l.id === order.fallbackLockerId) ?? null)
+      : null;
 
     const showPosition =
       isVerifiedRecipient &&
@@ -328,12 +333,17 @@ export async function GET(request: Request, { params }: { params: { token: strin
         stationRoute,
         trackingEvents: order.trackingEvents.map((e) => ({
           ...e,
+          title: isVerifiedRecipient ? e.title : e.title.replace(/\b\d{6}\b/g, "******"),
+          description: isVerifiedRecipient
+            ? e.description
+            : e.description.replace(/\b\d{6}\b/g, "******"),
           lat: hideRawStudentGps ? null : e.lat,
           lng: hideRawStudentGps ? null : e.lng,
           actorName: e.actorRole === "STUDENT" && !isVerifiedRecipient ? "Sinh viên" : e.actorName,
         })),
         pickupLocker: order.pickupLocker,
         dropoffLocker: order.dropoffLocker,
+        fallbackLocker,
         merchant: order.merchant,
         student: isVerifiedRecipient ? order.student : null,
         lockerAuditLogs: isVerifiedRecipient ? safeAuditLogs : [],

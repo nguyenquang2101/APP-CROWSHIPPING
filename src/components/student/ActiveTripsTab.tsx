@@ -114,8 +114,10 @@ export function ActiveTripsTab({
   const [rejectNote, setRejectNote] = useState<string>("");
   const [rejectBusy, setRejectBusy] = useState(false);
 
-  // Mốc 3 Dropoff mandatory photo state (keyed by orderId)
+  // Mốc 3 Dropoff mandatory photo & BYOL destination code state (keyed by orderId)
   const [dropoffPhotos, setDropoffPhotos] = useState<Record<string, string>>({});
+  const [byolDropoffSlots, setByolDropoffSlots] = useState<Record<string, string>>({});
+  const [byolDropoffCodes, setByolDropoffCodes] = useState<Record<string, string>>({});
   const [uploadingStagePhoto, setUploadingStagePhoto] = useState(false);
 
   // Vision AI POD Guard state (Mốc 2 & Mốc 3)
@@ -536,9 +538,26 @@ export function ActiveTripsTab({
       onPracticeAdvance("COMPLETED");
       return;
     }
+    const targetDropoff =
+      order.status === "REROUTING_FALLBACK" && order.fallbackLocker
+        ? order.fallbackLocker
+        : order.dropoffLocker;
+    if (isCounter(targetDropoff)) {
+      setQrOrder(order);
+      return;
+    }
     const stage3Photo = dropoffPhotos[order.id];
     if (!stage3Photo) {
       alert("Hãy chụp ảnh gói hàng trước khi xác nhận.");
+      return;
+    }
+    const isDropByol = targetDropoff.integrationMode === "PASSTHROUGH_BYOL";
+    const extSlot = (byolDropoffSlots[order.id] || "").trim().toUpperCase();
+    const extCode = (byolDropoffCodes[order.id] || "").trim();
+    if (isDropByol && (!extSlot || extCode.length < 4)) {
+      alert(
+        `Trạm ${targetDropoff.shortName} là tủ đối tác thuê ngoài — vui lòng nhập Số ngăn và Mã mở tủ (≥ 4 ký tự) từ app tủ để gửi người nhận.`,
+      );
       return;
     }
     setBusyOrderId(order.id);
@@ -548,11 +567,14 @@ export function ActiveTripsTab({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          lockerCode: order.dropoffLocker.code,
+          lockerCode: targetDropoff.code,
           actionType: "STUDENT_DROPOFF",
           codeInput: order.qrDropoffCode,
           checkpointPhotoUrl: stage3Photo,
           conditionStatus: "INTACT",
+          ...(isDropByol
+            ? { externalDropoffSlot: extSlot, externalDropoffCode: extCode }
+            : {}),
         }),
       });
       const data = await res.json();
@@ -588,13 +610,24 @@ export function ActiveTripsTab({
   const tripKey = focusedOrder.legId ?? focusedOrder.id;
   const step = routeStep === 3 && (atDestination === tripKey || isPractice) ? 4 : routeStep;
   const isPickupStage = step === 1;
+  const isReroutingFallback = focusedOrder.status === "REROUTING_FALLBACK";
+  const effectiveDropoffLocker =
+    isReroutingFallback && focusedOrder.fallbackLocker
+      ? focusedOrder.fallbackLocker
+      : focusedOrder.dropoffLocker;
   const activeQrCode = isPickupStage ? focusedOrder.qrPickupCode : focusedOrder.qrDropoffCode;
-  const activeOtp = isPickupStage ? focusedOrder.otpPickup : focusedOrder.otpDropoff;
-  const activeLocker = isPickupStage ? focusedOrder.pickupLocker : focusedOrder.dropoffLocker;
+  const activeOtp =
+    isPickupStage && focusedOrder.decryptedExternalPickupCode
+      ? focusedOrder.decryptedExternalPickupCode
+      : isPickupStage
+        ? focusedOrder.otpPickup
+        : focusedOrder.otpDropoff;
+  const activeLocker = isPickupStage ? focusedOrder.pickupLocker : effectiveDropoffLocker;
   const pickupProvider = getProviderMeta(focusedOrder.pickupLocker.provider);
   const pickupCounter = isCounter(focusedOrder.pickupLocker);
-  const dropoffProvider = getProviderMeta(focusedOrder.dropoffLocker.provider);
-  const dropoffCounter = isCounter(focusedOrder.dropoffLocker);
+  const dropoffProvider = getProviderMeta(effectiveDropoffLocker.provider);
+  const dropoffCounter = isCounter(effectiveDropoffLocker);
+  const isDropoffByol = effectiveDropoffLocker.integrationMode === "PASSTHROUGH_BYOL";
   const atCounter = isCounter(activeLocker);
   const bundledStops = bundling?.bundledRouteStops ?? [];
   const totalBundleReward =
@@ -691,11 +724,17 @@ export function ActiveTripsTab({
                     Giao thẳng 1-1
                   </span>
                 )}
+                {isReroutingFallback && (
+                  <span className="inline-flex items-center gap-1 text-xs font-bold bg-amber-400 text-slate-950 px-2 py-0.5 rounded-full">
+                    <RotateCcw className="h-3 w-3" />
+                    Đang chuyển điểm dự phòng (+5.000đ)
+                  </span>
+                )}
               </div>
               <h2 className="text-base sm:text-lg font-extrabold flex items-center gap-1.5 flex-wrap">
                 <span>{focusedOrder.pickupLocker.shortName}</span>
                 <ArrowRight className="h-4 w-4 shrink-0" />
-                <span>{focusedOrder.dropoffLocker.shortName}</span>
+                <span>{effectiveDropoffLocker.shortName}</span>
               </h2>
               <p className="text-xs text-emerald-100 truncate">
                 {focusedOrder.itemTitle} · {focusedOrder.weightKg} kg
@@ -885,29 +924,40 @@ export function ActiveTripsTab({
                       className="min-h-[48px] text-sm font-extrabold rounded-xl"
                     >
                       <QrCode className="h-4 w-4" />
-                      Mã lấy hàng
+                      {pickupCounter ? "Đưa mã QR cho Quầy PUDO" : "Mã lấy hàng"}
                     </Button>
-                    <Button
-                      type="button"
-                      data-tour="active-trip-qr-btn"
-                      variant="outline"
-                      disabled={(!isPractice && isOffline) || busyOrderId === focusedOrder.id}
-                      onClick={() => void handleQuickPickup(focusedOrder)}
-                      className="min-h-[48px] text-sm font-bold rounded-xl border-emerald-300 bg-white text-brand hover:bg-emerald-50"
-                    >
-                      <LockOpen className="h-4 w-4" />
-                      {busyOrderId === focusedOrder.id
-                        ? "Đang xác nhận..."
-                        : isPractice
-                          ? "Đã mở tủ lấy hàng (Luyện tập)"
-                          : pickupCounter
-                            ? "Đã nhận tại quầy (mô phỏng)"
-                            : "Đã mở tủ lấy hàng (mô phỏng)"}
-                    </Button>
+                    {pickupCounter ? (
+                      <Button
+                        asChild
+                        variant="outline"
+                        className="min-h-[48px] text-sm font-bold rounded-xl border-emerald-300 bg-white text-brand hover:bg-emerald-50"
+                      >
+                        <Link href="/pudo" target="_blank">
+                          <LockOpen className="h-4 w-4" />
+                          Mở Cổng Quầy PUDO xác nhận
+                        </Link>
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        data-tour="active-trip-qr-btn"
+                        variant="outline"
+                        disabled={(!isPractice && isOffline) || busyOrderId === focusedOrder.id}
+                        onClick={() => void handleQuickPickup(focusedOrder)}
+                        className="min-h-[48px] text-sm font-bold rounded-xl border-emerald-300 bg-white text-brand hover:bg-emerald-50"
+                      >
+                        <LockOpen className="h-4 w-4" />
+                        {busyOrderId === focusedOrder.id
+                          ? "Đang xác nhận..."
+                          : isPractice
+                            ? "Đã mở tủ lấy hàng (Luyện tập)"
+                            : "Đã mở tủ lấy hàng"}
+                      </Button>
+                    )}
                   </div>
                 </div>
 
-                {!focusedOrder.isRelay && (
+                {!isPractice && (
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-emerald-200/70 text-xs text-muted-foreground">
                     <button
                       type="button"
@@ -1125,11 +1175,11 @@ export function ActiveTripsTab({
                         </span>
                       </div>
                       <h3 className="text-base font-extrabold text-foreground">
-                        {focusedOrder.dropoffLocker.name}
+                        {effectiveDropoffLocker.name}
                       </h3>
                       <p className="text-xs text-muted-foreground flex items-center gap-1">
                         <MapPin className="h-3.5 w-3.5 text-teal-600 shrink-0" />
-                        <span>{focusedOrder.dropoffLocker.address}</span>
+                        <span>{effectiveDropoffLocker.address}</span>
                       </p>
                     </div>
                     <div className="rounded-xl bg-white border border-teal-200 px-3 py-1.5 text-center shrink-0">
@@ -1140,39 +1190,74 @@ export function ActiveTripsTab({
                     </div>
                   </div>
 
-                  {/* Denmark CrowdShip Visual Locker Wayfinding Card (Destination Locker) */}
+                  {/* Denmark CrowdShip Visual Locker Wayfinding Card (Destination / Fallback Locker) */}
                   <div className="rounded-xl bg-white border border-teal-200 overflow-hidden">
                     <div className="px-3 py-2 bg-background border-b border-border flex items-center justify-between gap-2">
                       <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
                         <MapPin className="h-3.5 w-3.5 text-brand" />
-                        Lối vào điểm trả ({focusedOrder.dropoffLocker.shortName})
+                        Lối vào điểm trả ({effectiveDropoffLocker.shortName})
                       </span>
                       <span className="text-xs font-semibold text-brand bg-brand-soft px-2 py-0.5 rounded-full">
-                        Điểm trả
+                        {isReroutingFallback ? "Điểm dự phòng" : "Điểm trả"}
                       </span>
                     </div>
                     <div className="p-2.5 grid sm:grid-cols-5 gap-3 items-center">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={
-                          focusedOrder.dropoffLocker.landmarkPhotoUrl ||
+                          effectiveDropoffLocker.landmarkPhotoUrl ||
                           "/demo/wayfinding-metro-2a.svg"
                         }
-                        alt={`Vị trí điểm trả ${focusedOrder.dropoffLocker.shortName}`}
+                        alt={`Vị trí điểm trả ${effectiveDropoffLocker.shortName}`}
                         className="sm:col-span-2 w-full h-24 object-cover rounded-lg border border-border bg-background"
                       />
                       <div className="sm:col-span-3 space-y-1 text-xs">
                         <p className="font-semibold text-foreground leading-snug">
-                          {focusedOrder.dropoffLocker.walkingHint ||
-                            focusedOrder.dropoffLocker.address}
+                          {effectiveDropoffLocker.walkingHint || effectiveDropoffLocker.address}
                         </p>
                         <p className="text-xs text-muted-foreground whitespace-pre-line leading-relaxed">
-                          {focusedOrder.dropoffLocker.providerInstructions ||
+                          {effectiveDropoffLocker.providerInstructions ||
                             dropoffProvider.defaultInstructions}
                         </p>
                       </div>
                     </div>
                   </div>
+
+                  {/* BYOL Destination Slot & Code inputs when destination is PASSTHROUGH_BYOL */}
+                  {isDropoffByol && !isPractice && (
+                    <div className="rounded-xl border border-amber-300 bg-[#FFFBEB] p-3 space-y-2 text-xs">
+                      <p className="font-bold text-[#B45309] flex items-center gap-1.5">
+                        <KeyRound className="h-4 w-4 shrink-0" />
+                        Nhập Số ngăn &amp; Mã mở tủ {dropoffProvider.shortBadge} để gửi khách nhận
+                      </p>
+                      <div className="grid sm:grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          value={byolDropoffSlots[focusedOrder.id] || ""}
+                          onChange={(e) =>
+                            setByolDropoffSlots((prev) => ({
+                              ...prev,
+                              [focusedOrder.id]: e.target.value,
+                            }))
+                          }
+                          placeholder="Số ngăn đã nạp (VD: B12)"
+                          className="h-10 rounded-lg border border-amber-300 bg-white px-3 font-mono uppercase text-xs"
+                        />
+                        <input
+                          type="text"
+                          value={byolDropoffCodes[focusedOrder.id] || ""}
+                          onChange={(e) =>
+                            setByolDropoffCodes((prev) => ({
+                              ...prev,
+                              [focusedOrder.id]: e.target.value,
+                            }))
+                          }
+                          placeholder="Mã OTP/QR mở tủ (≥ 4 ký tự)"
+                          className="h-10 rounded-lg border border-amber-300 bg-white px-3 font-mono text-xs"
+                        />
+                      </div>
+                    </div>
+                  )}
 
                   {/* Mandatory Stage 3 Photo Capture */}
                   <div className="rounded-xl bg-white border border-teal-200 p-3 space-y-2 text-xs">
@@ -1264,24 +1349,40 @@ export function ActiveTripsTab({
                   </div>
 
                   <div className="grid sm:grid-cols-2 gap-2.5">
-                    <Button
-                      type="button"
-                      data-tour="active-trip-dropoff-btn"
-                      disabled={
-                        (!isPractice && isOffline) ||
-                        busyOrderId === focusedOrder.id ||
-                        (!isPractice && !dropoffPhotos[focusedOrder.id])
-                      }
-                      onClick={() => void handleQuickDropoff(focusedOrder)}
-                      className="min-h-[48px] text-sm font-extrabold rounded-xl bg-brand hover:bg-brand-hover"
-                    >
-                      <CheckCircle2 className="h-4 w-4" />
-                      {busyOrderId === focusedOrder.id
-                        ? "Đang xác nhận…"
-                        : isPractice
-                          ? `Xác nhận gửi tủ đích (+${formatVnd(focusedOrder.rewardVnd)})`
-                          : `Xác nhận gửi hàng (+${formatVnd(focusedOrder.rewardVnd)})`}
-                    </Button>
+                    {dropoffCounter && !isPractice ? (
+                      <Button
+                        asChild
+                        className="min-h-[48px] text-sm font-extrabold rounded-xl bg-brand hover:bg-brand-hover"
+                      >
+                        <Link href="/pudo" target="_blank">
+                          <CheckCircle2 className="h-4 w-4" />
+                          Bàn giao cho Quầy PUDO (+{formatVnd(focusedOrder.rewardVnd)})
+                        </Link>
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        data-tour="active-trip-dropoff-btn"
+                        disabled={
+                          (!isPractice && isOffline) ||
+                          busyOrderId === focusedOrder.id ||
+                          (!isPractice && !dropoffPhotos[focusedOrder.id]) ||
+                          (!isPractice &&
+                            isDropoffByol &&
+                            (!(byolDropoffSlots[focusedOrder.id] || "").trim() ||
+                              (byolDropoffCodes[focusedOrder.id] || "").trim().length < 4))
+                        }
+                        onClick={() => void handleQuickDropoff(focusedOrder)}
+                        className="min-h-[48px] text-sm font-extrabold rounded-xl bg-brand hover:bg-brand-hover"
+                      >
+                        <CheckCircle2 className="h-4 w-4" />
+                        {busyOrderId === focusedOrder.id
+                          ? "Đang xác nhận…"
+                          : isPractice
+                            ? `Xác nhận gửi tủ đích (+${formatVnd(focusedOrder.rewardVnd)})`
+                            : `Xác nhận gửi hàng (+${formatVnd(focusedOrder.rewardVnd)})`}
+                      </Button>
+                    )}
                     <Button
                       type="button"
                       variant="outline"
@@ -1293,7 +1394,7 @@ export function ActiveTripsTab({
                     </Button>
                   </div>
 
-                  {!focusedOrder.isRelay && (
+                  {!isPractice && !isReroutingFallback && (
                     <div className="pt-1 border-t border-teal-200/70">
                       <button
                         type="button"
@@ -1414,12 +1515,16 @@ export function ActiveTripsTab({
           {!isOffline && (
             <Button asChild variant="outline" className="w-full min-h-[44px]">
               <Link
-                href={`/kiosk?locker=${activeLocker.code}&mode=${
-                  isPickupStage ? "STUDENT_PICKUP" : "STUDENT_DROPOFF"
-                }&code=${activeQrCode}`}
+                href={
+                  atCounter
+                    ? "/pudo"
+                    : `/kiosk?locker=${activeLocker.code}&mode=${
+                        isPickupStage ? "STUDENT_PICKUP" : "STUDENT_DROPOFF"
+                      }&code=${activeQrCode}`
+                }
               >
                 <Cpu className="h-4 w-4" />
-                {atCounter ? "Mở màn hình quầy" : "Mở màn hình tủ"}
+                {atCounter ? "Mở Cổng Quầy PUDO (/pudo)" : "Mở màn hình tủ"}
               </Link>
             </Button>
           )}

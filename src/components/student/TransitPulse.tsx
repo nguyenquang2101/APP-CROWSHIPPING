@@ -24,10 +24,17 @@ export function PulseProvider({ children }: { children: ReactNode }) {
       }
     };
     void poll();
-    const timer = setInterval(poll, 30000);
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void poll();
+    }, 30000);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void poll();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       ctrl.abort();
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);
   return <Context.Provider value={{ signals, refresh }}>{children}</Context.Provider>;
@@ -45,7 +52,11 @@ export function TransitPulse({
   const { signals, refresh } = useContext(Context);
   const [busy, setBusy] = useState(false),
     [message, notify] = useState("");
-  const station = dropoff ? order.dropoffLocker : order.pickupLocker;
+  const effectiveDropoff =
+    order.status === "REROUTING_FALLBACK" && order.fallbackLocker
+      ? order.fallbackLocker
+      : order.dropoffLocker;
+  const station = dropoff ? effectiveDropoff : order.pickupLocker;
   const line = routeLabel(order);
   const route = signals.find((s) => s.scope === "line:" + line);
   const locker = signals.find((s) => s.scope === "locker:" + station.id);

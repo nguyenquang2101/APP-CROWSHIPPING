@@ -66,9 +66,8 @@ export function PrintSealModal({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          target: "PICKUP",
-          externalSlotCode: byolSlotCode.trim().toUpperCase(),
-          externalAccessCode: byolAccessCode.trim(),
+          externalPickupSlot: byolSlotCode.trim().toUpperCase(),
+          externalPickupCode: byolAccessCode.trim(),
           checkpointPhotoUrl:
             stage1PhotoUrl || (allowDemoPhotos ? "/demo/checkpoint-intact.svg" : undefined),
         }),
@@ -334,6 +333,33 @@ export function PrintSealModal({
                   onChange={(e) => void handleStage1Upload(e)}
                 />
               </label>
+              {stage1PhotoUrl && (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-3 rounded-lg bg-white border border-amber-200 p-2">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={stage1PhotoUrl}
+                      alt="Ảnh Mốc 1 tủ ngoài"
+                      className="h-12 w-16 rounded object-cover border border-amber-300 bg-white"
+                    />
+                    <span className="text-xs font-semibold text-foreground">
+                      Đã đính kèm Ảnh Mốc 1 kiện hàng &amp; tem VOID
+                    </span>
+                  </div>
+                  <PodVisionBadge
+                    stage="MERCHANT_DEPOSIT"
+                    loading={podInspecting}
+                    mode={podMode}
+                    result={podResult}
+                    dismissed={podDismissed}
+                    onRetake={() => {
+                      setStage1PhotoUrl("");
+                      setPodResult(null);
+                    }}
+                    onContinueAnyway={() => setPodDismissed(true)}
+                  />
+                </div>
+              )}
               <div className="flex flex-wrap items-center gap-2">
                 <Button
                   size="sm"

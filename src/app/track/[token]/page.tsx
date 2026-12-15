@@ -7,7 +7,12 @@ export default function Page({ params }: { params: { token: string } }) {
   return (
     <>
       <AppNavbar />
-      <ShipmentDetails params={params} />
+      <ShipmentDetails
+        params={params}
+        allowDemoPhotos={
+          process.env.NODE_ENV !== "production" || process.env.ALLOW_DEMO_PHOTOS === "true"
+        }
+      />
     </>
   );
 }

@@ -103,12 +103,12 @@ export function MerchantWalletTab({ data, onTopupSuccess }: MerchantWalletTabPro
     setQrImgFailed(false);
   }, [activeTopup, data.paymentOrders, data.bankConfig]);
 
-  // 1-second countdown ticker while an order is PENDING
+  // 1-second countdown ticker while an order is PENDING (pauses when tab is hidden)
   useEffect(() => {
     if (!activeTopup || activeTopup.paymentOrder.status !== "PENDING") return;
     setNowMs(Date.now());
     const timer = setInterval(() => {
-      setNowMs(Date.now());
+      if (!document.hidden) setNowMs(Date.now());
     }, 1000);
     return () => clearInterval(timer);
   }, [activeTopup?.paymentOrder.paymentCode, activeTopup?.paymentOrder.status]);
@@ -154,14 +154,26 @@ export function MerchantWalletTab({ data, onTopupSuccess }: MerchantWalletTabPro
     [onTopupSuccess],
   );
 
-  // Automatic 3-second polling while PaymentOrder is PENDING
+  // Automatic 3-second polling while PaymentOrder is PENDING (pauses when tab is hidden)
   useEffect(() => {
     if (!activeTopup || activeTopup.paymentOrder.status !== "PENDING") return;
     const code = activeTopup.paymentOrder.paymentCode;
     const interval = setInterval(() => {
-      void pollPaymentOrder(code, false);
+      if (document.visibilityState === "visible") {
+        void pollPaymentOrder(code, false);
+      }
     }, 3000);
-    return () => clearInterval(interval);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        setNowMs(Date.now());
+        void pollPaymentOrder(code, false);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [activeTopup?.paymentOrder.paymentCode, activeTopup?.paymentOrder.status, pollPaymentOrder]);
 
   async function handleCreateVietQr(e?: React.FormEvent) {
@@ -683,9 +695,8 @@ export function MerchantWalletTab({ data, onTopupSuccess }: MerchantWalletTabPro
                             <div>
                               <p className="font-bold text-indigo-950">Chuyển khoản thử nghiệm</p>
                               <p className="text-xs text-indigo-800/90">
-                                Bắn payload Webhook chuẩn SePay vào{" "}
-                                <code className="font-mono">/api/webhooks/sepay</code> để kiểm chứng
-                                luồng đối soát & cộng tiền ví tự động ngay trên localhost.
+                                Gửi thông báo thanh toán mẫu chuẩn SePay để kiểm chứng luồng đối
+                                soát và cộng số dư ví tự động ngay lập tức.
                               </p>
                             </div>
                           </div>

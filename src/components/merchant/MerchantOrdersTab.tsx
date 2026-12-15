@@ -45,6 +45,7 @@ function getTimelineStage(status: string): number {
     case "PICKED_UP":
       return 2;
     case "IN_TRANSIT":
+    case "REROUTING_FALLBACK":
       return 3;
     case "DROPPED_OFF_DEST":
       return 4;
@@ -76,7 +77,7 @@ export function MerchantOrdersTab({
     return orders.filter((o) => {
       if (filter === "CREATED") return o.status === "CREATED";
       if (filter === "ACTIVE")
-        return ["DEPOSITED_ORIGIN", "MATCHED", "PICKED_UP", "IN_TRANSIT"].includes(o.status);
+        return ["DEPOSITED_ORIGIN", "MATCHED", "PICKED_UP", "IN_TRANSIT", "REROUTING_FALLBACK"].includes(o.status);
       if (filter === "READY") return o.status === "DROPPED_OFF_DEST";
       if (filter === "DONE") return o.status === "COMPLETED";
       if (filter === "INCIDENT") return o.status === "INCIDENT";
@@ -216,7 +217,7 @@ export function MerchantOrdersTab({
                   </div>
 
                   {/* 5-Stage Real-Time Tracking Timeline */}
-                  <div className="grid grid-cols-5 gap-1.5">
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
                     {timelineSteps.map((lbl, idx) => {
                       const stepNo = idx + 1;
                       const reached = stage >= stepNo;

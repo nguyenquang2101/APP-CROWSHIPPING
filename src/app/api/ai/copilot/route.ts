@@ -115,46 +115,55 @@ async function loadScopedOrder(params: {
   orderId?: string;
 }) {
   if (params.roleContext === "STUDENT") {
-    if (!params.studentUserId) return null;
+    if (!params.studentUserId) return { order: null, verifiedReceiver: true };
+    const studentOwnership = {
+      OR: [
+        { studentId: params.studentUserId },
+        { legs: { some: { studentId: params.studentUserId } } },
+      ],
+    };
 
     if (params.orderId) {
-      return prisma.order.findFirst({
-        where: { id: params.orderId, studentId: params.studentUserId },
+      const order = await prisma.order.findFirst({
+        where: { id: params.orderId, ...studentOwnership },
         include: SCOPED_ORDER_INCLUDE,
       });
+      return { order, verifiedReceiver: true };
     }
     if (params.trackingCode) {
-      return prisma.order.findFirst({
+      const order = await prisma.order.findFirst({
         where: {
           trackingCode: params.trackingCode.toUpperCase(),
-          studentId: params.studentUserId,
+          ...studentOwnership,
         },
         include: SCOPED_ORDER_INCLUDE,
       });
+      return { order, verifiedReceiver: true };
     }
 
-    // Default to the student's current active delivery trip
+    // Default to the student's current active delivery trip (MATCHED, not ACCEPTED!)
     const active = await prisma.order.findFirst({
       where: {
-        studentId: params.studentUserId,
-        status: { in: ["ACCEPTED", "PICKED_UP", "IN_TRANSIT", "REROUTING_FALLBACK"] },
+        ...studentOwnership,
+        status: { in: ["MATCHED", "PICKED_UP", "IN_TRANSIT", "REROUTING_FALLBACK"] },
       },
       orderBy: { updatedAt: "desc" },
       include: SCOPED_ORDER_INCLUDE,
     });
-    if (active) return active;
+    if (active) return { order: active, verifiedReceiver: true };
 
-    return prisma.order.findFirst({
-      where: { studentId: params.studentUserId },
+    const latest = await prisma.order.findFirst({
+      where: studentOwnership,
       orderBy: { updatedAt: "desc" },
       include: SCOPED_ORDER_INCLUDE,
     });
+    return { order: latest, verifiedReceiver: true };
   }
 
   // RECEIVER scope: strictly limited to the exact single trackingCode / trackToken
   const rawToken = params.trackToken?.trim();
   const rawCode = params.trackingCode?.trim();
-  if (!rawToken && !rawCode) return null;
+  if (!rawToken && !rawCode) return { order: null, verifiedReceiver: false };
 
   const orFilters: Array<Record<string, string>> = [];
   if (rawToken) {
@@ -166,13 +175,20 @@ async function loadScopedOrder(params: {
     orFilters.push({ trackingCode: rawCode.toUpperCase() });
   }
 
-  return prisma.order.findFirst({
+  const order = await prisma.order.findFirst({
     where: { OR: orFilters },
     include: SCOPED_ORDER_INCLUDE,
   });
+  const verifiedReceiver = Boolean(
+    order &&
+      rawToken &&
+      (order.recipientPickupToken === rawToken ||
+        order.recipientPickupToken.toLowerCase() === rawToken.toLowerCase()),
+  );
+  return { order, verifiedReceiver };
 }
 
-type ScopedOrder = NonNullable<Awaited<ReturnType<typeof loadScopedOrder>>>;
+type ScopedOrder = NonNullable<Awaited<ReturnType<typeof loadScopedOrder>>["order"]>;
 
 function formatViDateTime(d: Date | null | undefined): string | null {
   if (!d) return null;
@@ -185,7 +201,7 @@ function formatViDateTime(d: Date | null | undefined): string | null {
   });
 }
 
-function buildTrackingSnapshot(order: ScopedOrder | null) {
+function buildTrackingSnapshot(order: ScopedOrder | null, verified = true) {
   if (!order) {
     return {
       found: false,
@@ -204,25 +220,30 @@ function buildTrackingSnapshot(order: ScopedOrder | null) {
     statusLabel: statusInfo.label,
     recommendedLine: order.recommendedLine,
     currentLocationLabel: order.currentLocationLabel || `Tại ${order.pickupLocker.shortName}`,
-    estimatedArrivalVi: formatViDateTime(order.estimatedArrivalAt),
+    estimatedArrivalVi: verified ? formatViDateTime(order.estimatedArrivalAt) : null,
     customerCollected: collected,
-    customerPickedUpAtVi: formatViDateTime(order.customerPickedUpAt),
-    pickedUpBy:
-      order.pickedUpBy === "PROXY"
+    customerPickedUpAtVi: verified ? formatViDateTime(order.customerPickedUpAt) : null,
+    pickedUpBy: verified
+      ? order.pickedUpBy === "PROXY"
         ? "Người thân nhận hộ"
         : order.pickedUpBy === "RECEIVER"
           ? "Chính chủ người nhận"
-          : null,
-    pickupDeadlineVi: formatViDateTime(order.pickupDeadlineAt),
+          : null
+      : null,
+    pickupDeadlineVi: verified ? formatViDateTime(order.pickupDeadlineAt) : null,
     recentEvents: order.trackingEvents.slice(0, 3).map((ev) => ({
-      title: ev.title,
+      title: verified ? ev.title : ev.title.replace(/\b\d{6}\b/g, "******"),
       locationName: ev.locationName,
       timeVi: formatViDateTime(ev.createdAt),
     })),
   };
 }
 
-function buildLockerGuideSnapshot(order: ScopedOrder | null, targetSide?: "PICKUP" | "DROPOFF") {
+function buildLockerGuideSnapshot(
+  order: ScopedOrder | null,
+  targetSide?: "PICKUP" | "DROPOFF",
+  verified = true,
+) {
   if (!order) {
     return {
       found: false,
@@ -231,14 +252,15 @@ function buildLockerGuideSnapshot(order: ScopedOrder | null, targetSide?: "PICKU
   }
   const side: "PICKUP" | "DROPOFF" =
     targetSide ??
-    (order.status === "ACCEPTED" || order.status === "DEPOSITED_ORIGIN" ? "PICKUP" : "DROPOFF");
+    (order.status === "MATCHED" || order.status === "DEPOSITED_ORIGIN" ? "PICKUP" : "DROPOFF");
 
   const locker = side === "PICKUP" ? order.pickupLocker : order.dropoffLocker;
   const providerMeta = getProviderMeta(locker.provider);
-  const slotCode =
-    side === "PICKUP"
+  const slotCode = verified
+    ? side === "PICKUP"
       ? order.pickupSlotCode || order.externalPickupSlot || null
-      : order.dropoffSlotCode || order.externalDropoffSlot || null;
+      : order.dropoffSlotCode || order.externalDropoffSlot || null
+    : null;
 
   return {
     found: true,
@@ -315,6 +337,7 @@ function runDeterministicCopilotFallback(params: {
   message: string;
   roleContext: "RECEIVER" | "STUDENT";
   order: ScopedOrder | null;
+  verified: boolean;
 }): { reply: string; toolsUsed: string[]; draftIssue?: SupportIssueDraft } {
   const lower = params.message.toLowerCase();
 
@@ -346,7 +369,7 @@ function runDeterministicCopilotFallback(params: {
         : params.roleContext === "STUDENT"
           ? undefined
           : "DROPOFF";
-    const guide = buildLockerGuideSnapshot(params.order, side);
+    const guide = buildLockerGuideSnapshot(params.order, side, params.verified);
     if (!guide.found) {
       return {
         reply:
@@ -362,7 +385,7 @@ function runDeterministicCopilotFallback(params: {
   }
 
   // Intent 3: Order status / location / pickup status (default)
-  const snap = buildTrackingSnapshot(params.order);
+  const snap = buildTrackingSnapshot(params.order, params.verified);
   if (!snap.found) {
     return {
       reply:
@@ -442,13 +465,17 @@ export async function POST(request: Request) {
     // Strict pre-processing PII redaction (email + Vietnamese phone numbers)
     const { text: cleanUserMessage, redactedCount: inputPiiRedacted } = redactPiiText(message);
 
-    const scopedOrder = await loadScopedOrder({
+    const { order: scopedOrder, verifiedReceiver } = await loadScopedOrder({
       roleContext,
       studentUserId: roleContext === "STUDENT" ? (currentUser?.id ?? null) : null,
       trackingCode,
       trackToken,
       orderId,
     });
+    const isVerifiedViewer =
+      verifiedReceiver ||
+      currentUser?.role === "ADMIN" ||
+      (scopedOrder != null && currentUser?.id === scopedOrder.merchantId);
 
     // If Gemini is not configured, serve accurate deterministic scoped helper immediately
     if (!isGeminiConfigured()) {
@@ -456,6 +483,7 @@ export async function POST(request: Request) {
         message: cleanUserMessage,
         roleContext,
         order: scopedOrder,
+        verified: isVerifiedViewer,
       });
       await logAiAudit({
         feature: "SUPPORT_COPILOT",
@@ -483,7 +511,7 @@ export async function POST(request: Request) {
     const lookupOrderTrackingTool = tool(
       async () => {
         toolsUsed.push("lookup_order_tracking");
-        return JSON.stringify(buildTrackingSnapshot(scopedOrder));
+        return JSON.stringify(buildTrackingSnapshot(scopedOrder, isVerifiedViewer));
       },
       {
         name: "lookup_order_tracking",
@@ -498,7 +526,7 @@ export async function POST(request: Request) {
     const getLockerPickupGuideTool = tool(
       async ({ side }) => {
         toolsUsed.push("get_locker_pickup_guide");
-        return JSON.stringify(buildLockerGuideSnapshot(scopedOrder, side));
+        return JSON.stringify(buildLockerGuideSnapshot(scopedOrder, side, isVerifiedViewer));
       },
       {
         name: "get_locker_pickup_guide",
@@ -597,6 +625,7 @@ export async function POST(request: Request) {
           message: cleanUserMessage,
           roleContext,
           order: scopedOrder,
+          verified: isVerifiedViewer,
         });
         replyText = fb.reply;
         if (!latestDraftIssue && fb.draftIssue) {
@@ -629,6 +658,7 @@ export async function POST(request: Request) {
         message: cleanUserMessage,
         roleContext,
         order: scopedOrder,
+        verified: isVerifiedViewer,
       });
 
       await logAiAudit({

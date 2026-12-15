@@ -19,7 +19,7 @@ const verifySealSchema = z.object({
 });
 
 export async function POST(request: Request, { params }: { params: { id: string } }) {
-  const { user, error } = await requireRole(["STUDENT"]);
+  const { user, error } = await requireRole(["STUDENT", "ADMIN"]);
   if (error) return error;
 
   try {
@@ -56,15 +56,26 @@ export async function POST(request: Request, { params }: { params: { id: string 
         throw new HttpError(404, "Không tìm thấy chuyến giao hàng của bạn.");
       }
 
+      const isAdminBackupOperator = user.role === "ADMIN" && targetOrder.backupAssigned;
+      if (user.role === "ADMIN" && !targetOrder.backupAssigned) {
+        throw new HttpError(
+          403,
+          "Quản trị viên chỉ được xác nhận tem Mốc 2 cho đơn đã điều phối Đối tác Dự phòng.",
+        );
+      }
+
       // Multi-hop Relay leg seal verification — STRICTLY requires PICKED_UP (after opening origin locker!)
       if (targetOrder.isRelay) {
+        const matchLegOwner = (l: { studentId: string | null }) =>
+          isAdminBackupOperator ? l.studentId === null : l.studentId === user.id;
+
         const activeLeg = requestedLegId
-          ? targetOrder.legs.find((l) => l.id === requestedLegId && l.studentId === user.id)
-          : targetOrder.legs.find((l) => l.studentId === user.id && l.status === "PICKED_UP");
+          ? targetOrder.legs.find((l) => l.id === requestedLegId && matchLegOwner(l))
+          : targetOrder.legs.find((l) => matchLegOwner(l) && l.status === "PICKED_UP");
 
         if (!activeLeg) {
           const matchedLeg = targetOrder.legs.find(
-            (l) => l.studentId === user.id && l.status === "MATCHED",
+            (l) => matchLegOwner(l) && l.status === "MATCHED",
           );
           if (matchedLeg) {
             throw new HttpError(
@@ -85,7 +96,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
         const claimedLeg = await tx.orderLeg.updateMany({
           where: {
             id: activeLeg.id,
-            studentId: user.id,
+            studentId: isAdminBackupOperator ? null : user.id,
             status: "PICKED_UP",
           },
           data: { status: "IN_TRANSIT" },
@@ -100,10 +111,10 @@ export async function POST(request: Request, { params }: { params: { id: string 
             orderId: targetOrder.id,
             stage: "STUDENT_PICKUP",
             actorId: user.id,
-            actorRole: "STUDENT",
+            actorRole: isAdminBackupOperator ? "ADMIN" : "STUDENT",
             photoUrl: finalPhotoUrl,
             conditionStatus: "INTACT",
-            note: `Mốc 2 (Chặng ${activeLeg.legNumber}/2): Sinh viên xác nhận hộp & tem VOID nguyên vẹn.`,
+            note: `Mốc 2 (Chặng ${activeLeg.legNumber}/2): ${isAdminBackupOperator ? "Đối tác Dự phòng" : "Sinh viên"} xác nhận hộp & tem VOID nguyên vẹn.`,
           },
         });
 
@@ -124,7 +135,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
       }
 
       // Standard single-hop order — STRICTLY requires PICKED_UP (blocks MATCHED -> IN_TRANSIT bypass!)
-      if (targetOrder.studentId !== user.id) {
+      if (!isAdminBackupOperator && targetOrder.studentId !== user.id) {
         throw new HttpError(403, "Không tìm thấy chuyến giao hàng thuộc về bạn.");
       }
 
@@ -140,7 +151,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
       const claimed = await tx.order.updateMany({
         where: {
           id: params.id,
-          studentId: user.id,
+          studentId: isAdminBackupOperator ? null : user.id,
           status: "PICKED_UP",
         },
         data: {
@@ -162,10 +173,10 @@ export async function POST(request: Request, { params }: { params: { id: string 
           orderId: targetOrder.id,
           stage: "STUDENT_PICKUP",
           actorId: user.id,
-          actorRole: "STUDENT",
+          actorRole: isAdminBackupOperator ? "ADMIN" : "STUDENT",
           photoUrl: finalPhotoUrl,
           conditionStatus: "INTACT",
-          note: `Mốc 2: Sinh viên xác nhận hộp cứng & tem ${targetOrder.sealCode} nguyên vẹn 100% tại tủ đi.`,
+          note: `Mốc 2: ${isAdminBackupOperator ? "Đối tác Dự phòng" : "Sinh viên"} xác nhận hộp cứng & tem ${targetOrder.sealCode} nguyên vẹn 100% tại tủ đi.`,
         },
       });
 

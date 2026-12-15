@@ -81,7 +81,7 @@ export async function POST(
           orderId: order.id,
           eventCode: "CUSTOMER_REMINDED",
           title: `Đã gửi nhắc khách đến lấy hàng (Lần ${updated.reminderCount})`,
-          description: `${actorName} tạo mẫu nhắc nhở kèm mã OTP ${order.recipientOtp} & link nhận hàng 24/7 tại ngăn ${order.dropoffSlotCode || "tủ đích"} (${order.dropoffLocker.shortName}).`,
+          description: `${actorName} đã gửi lời nhắc nhận hàng kèm mã OTP bảo mật & liên kết nhận hàng tại ${order.dropoffLocker.shortName}.`,
           locationName: order.dropoffLocker.name,
           slotNumber: order.dropoffSlotCode,
           lat: order.dropoffLocker.lat,
@@ -104,6 +104,8 @@ export async function POST(
       recipientOtp: order.recipientOtp,
       pickupDeadlineAt: effectiveDeadline,
       trackUrl,
+      integrationMode: order.dropoffLocker.integrationMode,
+      operatingHours: order.dropoffLocker.operatingHours,
     });
 
     return NextResponse.json({

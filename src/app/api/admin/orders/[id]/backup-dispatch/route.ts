@@ -35,35 +35,73 @@ export async function POST(
 
     const updatedOrder = await prisma.$transaction(async (tx) => {
       const now = new Date();
-      // Atomic OCC claim: only dispatch backup if still unmatched DEPOSITED_ORIGIN and not yet backupAssigned
-      const claimed = await tx.order.updateMany({
-        where: {
-          id: params.id,
-          status: "DEPOSITED_ORIGIN",
-          studentId: null,
-          backupAssigned: false,
-        },
-        data: {
-          backupAssigned: true,
-          backupCourierName: courierName,
-          backupAssignedAt: now,
-          status: "MATCHED",
-          matchedAt: now,
+      // Atomic OCC claim: supports single-hop DEPOSITED_ORIGIN OR Relay Leg 2 open at Transfer Hub
+      const targetOrder = await tx.order.findUnique({
+        where: { id: params.id },
+        include: {
+          pickupLocker: true,
+          dropoffLocker: true,
+          transferLocker: true,
+          legs: { orderBy: { legNumber: "asc" } },
         },
       });
+      if (!targetOrder) {
+        throw new HttpError(404, "Không tìm thấy đơn hàng.");
+      }
 
-      if (claimed.count === 0) {
-        const exists = await tx.order.findUnique({
-          where: { id: params.id },
-          select: { id: true, status: true, backupAssigned: true },
+      const openLeg2 = targetOrder.isRelay
+        ? targetOrder.legs.find((l) => l.legNumber === 2 && l.status === "OPEN")
+        : null;
+
+      if (openLeg2 && targetOrder.status === "IN_TRANSIT") {
+        const claimedLeg = await tx.orderLeg.updateMany({
+          where: { id: openLeg2.id, status: "OPEN", studentId: null },
+          data: { status: "MATCHED", matchedAt: now },
         });
-        if (!exists) {
-          throw new HttpError(404, "Không tìm thấy đơn hàng.");
+        if (claimedLeg.count === 0) {
+          throw new HttpError(
+            409,
+            "Chặng 2 đã có sinh viên nhận hoặc đã được điều phối trước đó."
+          );
         }
-        throw new HttpError(
-          409,
-          "Đơn hàng đã có sinh viên nhận hoặc đã được điều phối Đối tác Dự phòng trước đó."
-        );
+        await tx.order.update({
+          where: { id: targetOrder.id },
+          data: {
+            backupAssigned: true,
+            backupCourierName: courierName,
+            backupAssignedAt: now,
+          },
+        });
+      } else {
+        const claimed = await tx.order.updateMany({
+          where: {
+            id: params.id,
+            status: "DEPOSITED_ORIGIN",
+            studentId: null,
+            backupAssigned: false,
+          },
+          data: {
+            backupAssigned: true,
+            backupCourierName: courierName,
+            backupAssignedAt: now,
+            status: "MATCHED",
+            matchedAt: now,
+          },
+        });
+
+        if (claimed.count === 0) {
+          throw new HttpError(
+            409,
+            "Đơn hàng đã có sinh viên nhận hoặc đã được điều phối Đối tác Dự phòng trước đó."
+          );
+        }
+
+        if (targetOrder.isRelay) {
+          await tx.orderLeg.updateMany({
+            where: { orderId: targetOrder.id, legNumber: 1, status: "OPEN" },
+            data: { status: "MATCHED", matchedAt: now },
+          });
+        }
       }
 
       const order = await tx.order.findUniqueOrThrow({
@@ -71,26 +109,37 @@ export async function POST(
         include: {
           pickupLocker: true,
           dropoffLocker: true,
+          transferLocker: true,
         },
       });
 
-      // If relay order, also mark open leg as MATCHED by backup courier
-      if (order.isRelay) {
-        await tx.orderLeg.updateMany({
-          where: { orderId: order.id, status: "OPEN" },
-          data: { status: "MATCHED", matchedAt: now },
-        });
-      }
+      const dispatchLocker = openLeg2 && order.transferLocker ? order.transferLocker : order.pickupLocker;
+      const dispatchSlot = openLeg2 ? order.transferSlotCode || "M01" : order.pickupSlotCode || "M01";
 
       await tx.lockerAuditLog.create({
         data: {
-          lockerId: order.pickupLockerId,
-          slotCode: order.pickupSlotCode || "M01",
+          lockerId: dispatchLocker.id,
+          slotCode: dispatchSlot,
           orderId: order.id,
           actorId: adminUser.id,
           actorRole: "ADMIN",
           action: "BACKUP_DISPATCH",
-          note: `Admin điều phối Đối tác Dự phòng "${courierName}" nhận đơn cảnh báo SLA > 2h (${order.trackingCode})`,
+          note: `Admin điều phối Đối tác Dự phòng "${courierName}" nhận ${openLeg2 ? "Chặng 2 " : ""}đơn cảnh báo SLA > 2h (${order.trackingCode})`,
+        },
+      });
+
+      await tx.orderTrackingEvent.create({
+        data: {
+          orderId: order.id,
+          eventCode: "STUDENT_ASSIGNED",
+          title: `Đã điều phối Đối tác Dự phòng SLA${openLeg2 ? " (Chặng 2)" : ""}`,
+          description: `"${courierName}" đã tiếp nhận xử lý tại ${dispatchLocker.shortName} để đảm bảo giao đúng hẹn.`,
+          locationName: dispatchLocker.name,
+          slotNumber: dispatchSlot,
+          lat: dispatchLocker.lat,
+          lng: dispatchLocker.lng,
+          actorRole: "ADMIN",
+          actorName: courierName,
         },
       });
 

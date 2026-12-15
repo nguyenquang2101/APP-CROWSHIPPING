@@ -23,9 +23,7 @@ export function ResponsiveSheet({
   maxWidthClass = "md:max-w-lg",
   children,
 }: ResponsiveSheetProps) {
-  const [desktop, setDesktop] = useState(
-    () => typeof window !== "undefined" && window.matchMedia("(min-width: 768px)").matches,
-  );
+  const [desktop, setDesktop] = useState(false);
   const reduce = useReducedMotion();
   const previousFocus = useRef<HTMLElement | null>(null);
   useEffect(() => {

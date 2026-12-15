@@ -14,6 +14,7 @@ import { HttpError } from "@/lib/http-error";
 import { calculateAge } from "@/lib/utils";
 import { PARCEL_LIMITS } from "@/lib/hanoi-constants";
 import { sendNotification } from "@/lib/notify";
+import { settleMerchantEscrow } from "@/lib/escrow";
 import {
   calculateDisputeOutcome,
   computeNextTrustTier,
@@ -458,8 +459,13 @@ export async function evaluateWithdrawalWithAi(txId: string, actorAdminId: strin
   const [openIncidentCount, recentLedger] = await Promise.all([
     prisma.incidentReport.count({
       where: {
-        order: { studentId: txRecord.userId },
         resolvedAt: null,
+        order: {
+          OR: [
+            { studentId: txRecord.userId },
+            { legs: { some: { studentId: txRecord.userId } } },
+          ],
+        },
       },
     }),
     prisma.walletTransaction.findMany({
@@ -832,12 +838,14 @@ export async function decideAiApprovalTask(
   // CASE 1: KYC_REVIEW
   // --------------------------------------------------------------------------
   if (existingTask.taskType === "KYC_REVIEW") {
+    const proposedKyc =
+      proposed.recommendedDecision === "REJECTED" ? "REJECTED" : "VERIFIED";
     const finalKycDecision: "VERIFIED" | "REJECTED" =
       input.decision === "REJECT"
         ? "REJECTED"
         : input.decision === "EDIT_APPROVE" && input.editedArgs?.kycDecision
           ? input.editedArgs.kycDecision
-          : "VERIFIED";
+          : proposedKyc;
 
     const result = await prisma.$transaction(async (tx) => {
       const claimed = await tx.aiApprovalTask.updateMany({
@@ -860,7 +868,13 @@ export async function decideAiApprovalTask(
         throw new HttpError(404, "Không tìm thấy hồ sơ sinh viên tương ứng.");
       }
 
-      if (finalKycDecision === "VERIFIED" && student.dob) {
+      if (finalKycDecision === "VERIFIED") {
+        if (!student.dob) {
+          throw new HttpError(
+            400,
+            "Không thể phê duyệt: Hồ sơ sinh viên chưa khai ngày sinh để xác minh đủ 18 tuổi."
+          );
+        }
         const age = calculateAge(student.dob);
         if (age < PARCEL_LIMITS.MIN_STUDENT_AGE) {
           throw new HttpError(
@@ -908,12 +922,13 @@ export async function decideAiApprovalTask(
   // CASE 2: WITHDRAWAL_REVIEW
   // --------------------------------------------------------------------------
   if (existingTask.taskType === "WITHDRAWAL_REVIEW") {
+    const proposedWd = proposed.recommendedDecision === "REJECT" ? "REJECTED" : "COMPLETED";
     const finalWdDecision: "COMPLETED" | "REJECTED" =
       input.decision === "REJECT"
         ? "REJECTED"
         : input.decision === "EDIT_APPROVE" && input.editedArgs?.withdrawalDecision
           ? input.editedArgs.withdrawalDecision
-          : "COMPLETED";
+          : proposedWd;
 
     const result = await prisma.$transaction(async (tx) => {
       const claimedTask = await tx.aiApprovalTask.updateMany({
@@ -1202,6 +1217,95 @@ export async function decideAiApprovalTask(
               : {}),
           },
         });
+      }
+
+      // 3. Sync Relay OrderLeg payoutStatus safely without double-crediting RELEASED_DISPUTED legs
+      if (ord.isRelay && ord.legs.length > 0) {
+        for (const leg of ord.legs) {
+          if (!leg.studentId) continue;
+          const legHeld = leg.payoutStatus === "FROZEN" || leg.payoutStatus === "PENDING_HOLD";
+          const legAlreadyPaid =
+            leg.payoutStatus === "RELEASED_DISPUTED" || leg.payoutStatus === "RELEASED";
+
+          if (outcome.restoreStudentReward) {
+            if (legHeld) {
+              const legStu = await tx.user.findUnique({
+                where: { id: leg.studentId },
+                select: { pendingBalance: true },
+              });
+              const dec = Math.min(legStu?.pendingBalance ?? 0, leg.rewardVnd);
+              await tx.user.update({
+                where: { id: leg.studentId },
+                data: {
+                  pendingBalance: { decrement: dec },
+                  walletBalance: { increment: leg.rewardVnd },
+                },
+              });
+              await tx.walletTransaction.create({
+                data: {
+                  userId: leg.studentId,
+                  orderId: ord.id,
+                  type: "STUDENT_REWARD",
+                  status: "COMPLETED",
+                  amountVnd: leg.rewardVnd,
+                  description: `Hoàn nguyên thù lao Chặng ${leg.legNumber}/2 sau phân xử đơn ${ord.trackingCode}`,
+                },
+              });
+              extraStudentCreditVnd += leg.rewardVnd;
+            }
+            if (legHeld || legAlreadyPaid) {
+              await tx.orderLeg.update({
+                where: { id: leg.id },
+                data: { payoutStatus: "RELEASED" },
+              });
+            }
+          } else if (legHeld) {
+            const legStu = await tx.user.findUnique({
+              where: { id: leg.studentId },
+              select: { pendingBalance: true },
+            });
+            const dec = Math.min(legStu?.pendingBalance ?? 0, leg.rewardVnd);
+            if (dec > 0) {
+              await tx.user.update({
+                where: { id: leg.studentId },
+                data: { pendingBalance: { decrement: dec } },
+              });
+            }
+            await tx.orderLeg.update({
+              where: { id: leg.id },
+              data: { payoutStatus: "FROZEN" },
+            });
+          } else if (legAlreadyPaid) {
+            await tx.orderLeg.update({
+              where: { id: leg.id },
+              data: { payoutStatus: "RELEASED" },
+            });
+          }
+        }
+      }
+
+      // 4. Unblock pre-completion INCIDENT / REJECTED_AT_PICKUP orders (refund escrow & release held slots)
+      if (ord.completedAt) {
+        await tx.order.update({ where: { id: ord.id }, data: { status: "COMPLETED" } });
+      } else if (ord.droppedOffAt) {
+        await tx.order.update({ where: { id: ord.id }, data: { status: "DROPPED_OFF_DEST" } });
+      } else if (ord.status === "INCIDENT" || ord.status === "REJECTED_AT_PICKUP") {
+        await tx.order.update({
+          where: { id: ord.id },
+          data: { status: "CANCELLED", studentId: null, gpsActive: false },
+        });
+        if (ord.isRelay) {
+          await tx.orderLeg.updateMany({
+            where: { orderId: ord.id, status: { not: "COMPLETED" } },
+            data: { status: "CANCELLED", studentId: null },
+          });
+        }
+        await settleMerchantEscrow(
+          tx,
+          ord.id,
+          "REFUND",
+          `Hoàn 100% tiền tạm giữ sau đóng sự cố đơn ${ord.trackingCode} (${FAULT_PARTY_LABELS[faultParty].label})`,
+        );
       }
 
       const updatedTask = await tx.aiApprovalTask.findUniqueOrThrow({ where: { id: taskId } });

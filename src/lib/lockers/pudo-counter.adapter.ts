@@ -98,24 +98,72 @@ export class PudoCounterAdapter implements LockerProviderAdapter {
     if (!locker) return { valid: false };
     const clean = params.codeInput.trim();
     const upper = clean.toUpperCase();
+    if (!clean) return { valid: false };
+
+    const stationMatch = {
+      OR: [
+        { pickupLockerId: locker.id },
+        { dropoffLockerId: locker.id },
+        { transferLockerId: locker.id },
+        { fallbackLockerId: locker.id },
+      ],
+    };
+
+    // Enforce purpose-specific secret credentials:
+    // Buyer pickup MUST present secret recipientOtp or unused proxyOtp — NEVER public trackingCode/sealCode printed on the box.
+    let codeMatch: Record<string, unknown>;
+    if (params.purpose === "RECIPIENT_PICKUP" || params.purpose === "PROXY_PICKUP") {
+      codeMatch = {
+        OR: [
+          { recipientOtp: clean },
+          { AND: [{ proxyOtp: clean }, { proxyUsedAt: null }] },
+        ],
+      };
+    } else if (params.purpose === "STUDENT_PICKUP") {
+      codeMatch = {
+        OR: [
+          { qrPickupCode: upper },
+          { otpPickup: clean },
+          {
+            legs: {
+              some: {
+                originLockerId: locker.id,
+                OR: [{ qrPickupCode: upper }, { otpPickup: clean }],
+              },
+            },
+          },
+        ],
+      };
+    } else {
+      // DEPOSIT (Merchant origin deposit OR Student dropoff at Transfer Hub / Dest / Fallback PUDO)
+      codeMatch = {
+        OR: [
+          { trackingCode: upper },
+          { sealCode: upper },
+          { qrDropoffCode: upper },
+          { otpDropoff: clean },
+          {
+            legs: {
+              some: {
+                destLockerId: locker.id,
+                OR: [{ qrDropoffCode: upper }, { otpDropoff: clean }],
+              },
+            },
+          },
+        ],
+      };
+    }
 
     const order = await prisma.order.findFirst({
       where: {
-        OR: [{ pickupLockerId: locker.id }, { dropoffLockerId: locker.id }],
-        AND: [
-          {
-            OR: [
-              { trackingCode: upper },
-              { qrPickupCode: upper },
-              { qrDropoffCode: upper },
-              { sealCode: upper },
-              { otpPickup: clean },
-              { otpDropoff: clean },
-              { recipientOtp: clean },
-              { proxyOtp: clean },
-            ],
-          },
-        ],
+        AND: [stationMatch, codeMatch],
+      },
+      select: {
+        id: true,
+        trackingCode: true,
+        pickupLockerId: true,
+        pickupSlotCode: true,
+        dropoffSlotCode: true,
       },
     });
 

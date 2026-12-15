@@ -208,8 +208,8 @@ export const SERVICE_TIER_METADATA: Record<
     code: "DIRECT_EXPRESS",
     label: "Giao thẳng Không Ghép Đơn",
     shortLabel: "Giao thẳng 1-1",
-    studentBonusVnd: 6000,
-    merchantSurchargeVnd: 8000,
+    studentBonusVnd: 4000,
+    merchantSurchargeVnd: 6000,
     description:
       "1 sinh viên chỉ mang duy nhất 1 đơn đi thẳng từ tủ gửi tới tủ nhận, không ghép thêm đơn khác.",
   },

@@ -96,6 +96,20 @@ export function UniWayCopilotDrawer({
     }
   }, [messages, open]);
 
+  useEffect(() => {
+    if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
   async function sendMessage(textRaw: string) {
     const text = textRaw.trim();
     if (!text || sending) return;
@@ -187,7 +201,7 @@ export function UniWayCopilotDrawer({
           onClick={() => setOpen(true)}
           data-tour="copilot-launcher"
           aria-label="Mở Trợ lý AI UniWay"
-          className={`fixed ${bottomOffsetClass} z-40 inline-flex items-center gap-2 rounded-full bg-brand hover:bg-brand-hover text-white px-3 sm:px-4 h-12 shadow-glow border border-emerald-600/30 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-brand focus:ring-offset-2`}
+          className={`fixed ${bottomOffsetClass} z-[1005] inline-flex items-center gap-2 rounded-full bg-brand hover:bg-brand-hover text-white px-3.5 sm:px-4 h-12 shadow-glow border border-emerald-600/30 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-brand focus:ring-offset-2`}
         >
           <Bot className="h-5 w-5" strokeWidth={1.9} />
           <span className="hidden sm:inline">Trợ lý AI</span>
@@ -212,6 +226,8 @@ export function UniWayCopilotDrawer({
               animate={{ x: 0 }}
               exit={reduce ? undefined : { x: "100%" }}
               transition={{ duration: 0.28, ease: EASE_OUT_EXPO }}
+              role="dialog"
+              aria-modal="true"
               aria-label="Ngăn kéo Trợ lý AI UniWay"
               className="flex h-full w-full max-w-md flex-col bg-white border-l border-border shadow-2xl"
             >
@@ -238,7 +254,7 @@ export function UniWayCopilotDrawer({
                   type="button"
                   onClick={() => setOpen(false)}
                   aria-label="Đóng Trợ lý AI"
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-border bg-white text-muted-foreground hover:text-foreground"
+                  className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-border bg-white text-muted-foreground hover:text-foreground shrink-0"
                 >
                   <X className="h-4 w-4" strokeWidth={1.9} />
                 </button>
@@ -387,7 +403,7 @@ export function UniWayCopilotDrawer({
                     onChange={(e) => setInput(e.target.value)}
                     maxLength={500}
                     placeholder="Nhập câu hỏi về đơn hàng hoặc tủ gửi đồ..."
-                    className="uw-field h-11 flex-1 text-sm"
+                    className="uw-field h-11 flex-1 text-base sm:text-sm"
                   />
                   <Button
                     type="submit"
@@ -408,7 +424,7 @@ export function UniWayCopilotDrawer({
                       .find((m) => m.draftIssue)?.draftIssue;
                     handleEscalate(lastDraft ?? null);
                   }}
-                  className="w-full h-10 text-xs font-semibold"
+                  className="w-full min-h-[44px] text-xs font-semibold"
                 >
                   <Headphones className="h-4 w-4 text-brand" strokeWidth={1.9} />
                   <span>Chuyển nhân viên hỗ trợ</span>

@@ -101,7 +101,7 @@ export default async function HomePage() {
 
         {/* Live Green Impact Strip (real DB stats) */}
         <ScrollReveal className="mb-9">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {[
               {
                 icon: Box,
@@ -218,6 +218,8 @@ export default async function HomePage() {
               <img
                 src="/illustrations/hanoi-student-transit.jpg"
                 alt="Sinh viên Hà Nội đi tàu điện trên cao giao gói hàng nhỏ qua tủ khóa thông minh UniWay"
+                width={800}
+                height={533}
                 className="h-full w-full object-cover"
               />
               <div className="absolute bottom-3 left-3 right-3 rounded-xl bg-white/[0.92] backdrop-blur-md border border-emerald-200/80 px-3.5 py-2.5 flex items-center justify-between gap-2 shadow-sm">

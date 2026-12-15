@@ -60,6 +60,7 @@ interface ExtraDropoffDraft {
 interface CreateOrderTabProps {
   lockers: MapLocker[];
   walletBalance: number;
+  allowDemoPhotos?: boolean;
   onCreated: (order: MerchantOrderItem, message: string) => void;
 }
 
@@ -76,7 +77,12 @@ const BANNED_PREVIEW = [
   "chất cấm",
 ];
 
-export function CreateOrderTab({ lockers, walletBalance, onCreated }: CreateOrderTabProps) {
+export function CreateOrderTab({
+  lockers,
+  walletBalance,
+  allowDemoPhotos = false,
+  onCreated,
+}: CreateOrderTabProps) {
   const activeLockers = useMemo(() => lockers.filter((l) => l.status === "ACTIVE"), [lockers]);
 
   const defaultPickup =
@@ -240,7 +246,7 @@ export function CreateOrderTab({ lockers, walletBalance, onCreated }: CreateOrde
   }, [activeLockers, pickupLocker]);
 
   function handleAddExtraDropoff() {
-    if (extraDropoffs.length >= 4 || serviceTier === "DIRECT_EXPRESS") return;
+    if (extraDropoffs.length >= 2 || serviceTier === "DIRECT_EXPRESS") return;
     const usedIds = new Set([dropoffLockerId, ...extraDropoffs.map((d) => d.dropoffLockerId)]);
     const nextCandidate =
       sameCorridorDropoffOptions.find((l) => !usedIds.has(l.id)) ||
@@ -303,6 +309,10 @@ export function CreateOrderTab({ lockers, walletBalance, onCreated }: CreateOrde
   }, [pickupLocker, dropoffLocker, activeLockers, weightNum, peakLevel, transferLockerId]);
 
   useEffect(() => {
+    if (serviceTier === "DIRECT_EXPRESS" || extraDropoffs.length > 0) {
+      setUseRelay(false);
+      return;
+    }
     if (relaySuggestion?.suggested && relaySuggestion.recommendedHub) {
       setUseRelay(true);
       setTransferLockerId((prev) =>
@@ -313,7 +323,7 @@ export function CreateOrderTab({ lockers, walletBalance, onCreated }: CreateOrde
     } else {
       setUseRelay(false);
     }
-  }, [pickupLockerId, dropoffLockerId, relaySuggestion?.suggested]);
+  }, [pickupLockerId, dropoffLockerId, relaySuggestion?.suggested, serviceTier, extraDropoffs.length]);
 
   const livePricing = useMemo(() => {
     const pickupFee = pickupLocker?.slotFeeVnd ?? pickupProviderMeta.defaultSlotFeeVnd;
@@ -325,10 +335,15 @@ export function CreateOrderTab({ lockers, walletBalance, onCreated }: CreateOrde
       targetDrop: MapLocker | undefined,
       wKg: number,
       allowRelay: boolean,
+      parcelDeclaredVnd: number,
     ) => {
       const dropoffFee = targetDrop?.slotFeeVnd ?? 0;
       const isRelayParcel = Boolean(
-        allowRelay && useRelay && relaySuggestion?.leg1 && relaySuggestion?.leg2,
+        serviceTier === "SAVER_BATCH" &&
+          allowRelay &&
+          useRelay &&
+          relaySuggestion?.leg1 &&
+          relaySuggestion?.leg2,
       );
 
       let mode: "METRO" | "BUS" = "BUS";
@@ -362,7 +377,7 @@ export function CreateOrderTab({ lockers, walletBalance, onCreated }: CreateOrde
         isRelay: isRelayParcel,
         declaredValueVnd: Math.min(
           PROTECTION_LIMITS.MAX_DECLARED_VALUE_VND,
-          Math.max(20000, declaredNum),
+          Math.max(20000, parcelDeclaredVnd),
         ),
         protectionTier,
         pickupLockerFeeVnd: pickupFee,
@@ -371,12 +386,18 @@ export function CreateOrderTab({ lockers, walletBalance, onCreated }: CreateOrde
       });
     };
 
-    const primary = computeSingleParcel(dropoffLocker, weightNum, extraDropoffs.length === 0);
+    const primary = computeSingleParcel(
+      dropoffLocker,
+      weightNum,
+      extraDropoffs.length === 0,
+      declaredNum,
+    );
     const extras = extraDropoffs.map((row) =>
       computeSingleParcel(
         activeLockers.find((l) => l.id === row.dropoffLockerId),
         parseFloat(row.weightKg) || 0.5,
         false,
+        200000,
       ),
     );
 
@@ -481,8 +502,15 @@ export function CreateOrderTab({ lockers, walletBalance, onCreated }: CreateOrde
           sourceBranchName: orderKind === "INTER_STORE_TRANSFER" ? sourceBranch.name : null,
           destBranchName: orderKind === "INTER_STORE_TRANSFER" ? destBranch.name : null,
           serviceTier,
-          isRelay: extraDropoffs.length === 0 && useRelay && Boolean(transferLockerId),
-          transferLockerId: extraDropoffs.length === 0 && useRelay ? transferLockerId : null,
+          isRelay:
+            serviceTier === "SAVER_BATCH" &&
+            extraDropoffs.length === 0 &&
+            useRelay &&
+            Boolean(transferLockerId),
+          transferLockerId:
+            serviceTier === "SAVER_BATCH" && extraDropoffs.length === 0 && useRelay
+              ? transferLockerId
+              : null,
           itemTitle,
           itemCategory,
           weightKg: weightNum,
@@ -500,9 +528,13 @@ export function CreateOrderTab({ lockers, walletBalance, onCreated }: CreateOrde
           noPerishableOrFlammable,
           shockproofPacked,
           externalPickupSlot:
-            isPickupByol && externalPickupSlot.trim() ? externalPickupSlot.trim() : null,
+            isPickupByol && extraDropoffs.length === 0 && externalPickupSlot.trim()
+              ? externalPickupSlot.trim()
+              : null,
           externalPickupCode:
-            isPickupByol && externalPickupCode.trim() ? externalPickupCode.trim() : null,
+            isPickupByol && extraDropoffs.length === 0 && externalPickupCode.trim()
+              ? externalPickupCode.trim()
+              : null,
           extraDropoffs:
             serviceTier === "SAVER_BATCH" && extraDropoffs.length > 0
               ? extraDropoffs.map((row) => ({
@@ -797,6 +829,7 @@ export function CreateOrderTab({ lockers, walletBalance, onCreated }: CreateOrde
                   onClick={() => {
                     setServiceTier("DIRECT_EXPRESS");
                     setExtraDropoffs([]);
+                    setUseRelay(false);
                   }}
                   className={`rounded-xl border p-3 text-left transition-transform ${
                     serviceTier === "DIRECT_EXPRESS"
@@ -809,7 +842,7 @@ export function CreateOrderTab({ lockers, walletBalance, onCreated }: CreateOrde
                       <Zap className="h-4 w-4 text-metro3" />
                       Giao thẳng Không Ghép Đơn
                     </span>
-                    <Badge variant="metro3">+8.000đ</Badge>
+                    <Badge variant="metro3">+6.000đ</Badge>
                   </div>
                   <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
                     Cam kết 1 sinh viên chỉ mang duy nhất đơn này đi thẳng tới tủ đích, ưu tiên tối
@@ -899,8 +932,8 @@ export function CreateOrderTab({ lockers, walletBalance, onCreated }: CreateOrde
               </div>
             </div>
 
-            {/* BYOL Immediate Access Code Box (when origin is PASSTHROUGH_BYOL) */}
-            {isPickupByol && pickupLocker && (
+            {/* BYOL Immediate Access Code Box (only for single-parcel PASSTHROUGH_BYOL) */}
+            {isPickupByol && pickupLocker && extraDropoffs.length === 0 && (
               <div className="rounded-2xl border border-amber-200 bg-[#FFFBEB] p-3.5 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="font-bold text-[#B45309] flex items-center gap-1.5">
@@ -953,18 +986,18 @@ export function CreateOrderTab({ lockers, walletBalance, onCreated }: CreateOrde
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <p className="font-bold text-foreground">
-                      Gửi nhiều điểm trả cùng tuyến ({1 + extraDropoffs.length}/5 kiện)
+                      Gửi nhiều điểm trả cùng tuyến ({1 + extraDropoffs.length}/3 kiện)
                     </p>
                     <p className="text-xs text-muted-foreground">
                       Nạp cùng lúc tại {pickupLocker?.shortName || "tủ gửi"} để 1 sinh viên gom và
-                      thả dọc tuyến.
+                      thả dọc tuyến (tối đa 3 kiện ≤ 2 kg).
                     </p>
                   </div>
                   <Button
                     type="button"
                     size="sm"
                     variant="outline"
-                    disabled={extraDropoffs.length >= 4}
+                    disabled={extraDropoffs.length >= 2}
                     onClick={handleAddExtraDropoff}
                     className="bg-white"
                   >
@@ -1050,8 +1083,11 @@ export function CreateOrderTab({ lockers, walletBalance, onCreated }: CreateOrde
               </div>
             )}
 
-            {/* Auto 2-Hop Relay Suggestion Banner */}
-            {relaySuggestion?.suggested && relaySuggestion.recommendedHub && (
+            {/* Auto 2-Hop Relay Suggestion Banner (only in SAVER_BATCH single-drop) */}
+            {serviceTier === "SAVER_BATCH" &&
+              extraDropoffs.length === 0 &&
+              relaySuggestion?.suggested &&
+              relaySuggestion.recommendedHub && (
               <div className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-3.5 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-indigo-950 font-bold">
@@ -1424,7 +1460,7 @@ export function CreateOrderTab({ lockers, walletBalance, onCreated }: CreateOrde
                         className="hidden"
                       />
                     </label>
-                    {!invoiceProofUrl && (
+                    {allowDemoPhotos && !invoiceProofUrl && (
                       <button
                         type="button"
                         onClick={() => setInvoiceProofUrl("/demo/invoice-proof-sample.svg")}

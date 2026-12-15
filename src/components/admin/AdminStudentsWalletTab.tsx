@@ -120,7 +120,11 @@ export function AdminStudentsWalletTab({
                         ageOk ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-700"
                       }`}
                     >
-                      {st.age != null ? `${st.age} tuổi (Đủ ≥ 18)` : "Chưa rõ tuổi"}
+                      {st.age != null
+                        ? ageOk
+                          ? `${st.age} tuổi (Đủ ≥ 18)`
+                          : `${st.age} tuổi (Chưa đủ 18)`
+                        : "Chưa rõ tuổi"}
                     </span>
                   </div>
                   <p className="text-slate-600">
@@ -294,16 +298,18 @@ export function AdminStudentsWalletTab({
               <div className="flex gap-2">
                 <Button
                   className="flex-1"
+                  disabled={busyId === cardPreview.id || (cardPreview.age ?? 0) < 18}
                   onClick={async () => {
                     await handleVerify(cardPreview.id, "VERIFIED");
                     setCardPreview(null);
                   }}
                 >
-                  Phê duyệt ngay
+                  {(cardPreview.age ?? 0) < 18 ? "Chưa đủ 18 tuổi" : "Phê duyệt ngay"}
                 </Button>
                 <Button
                   variant="destructive"
                   className="flex-1"
+                  disabled={busyId === cardPreview.id}
                   onClick={async () => {
                     await handleVerify(cardPreview.id, "REJECTED");
                     setCardPreview(null);

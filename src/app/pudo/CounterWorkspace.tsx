@@ -40,14 +40,15 @@ interface PudoOrder {
   itemTitle: string;
   weightKg: number;
   status: string;
+  isRelay?: boolean;
   recipientName: string;
-  recipientOtp: string;
-  otpPickup: string;
-  qrPickupCode: string;
   pickupLockerId: string;
   dropoffLockerId: string;
+  transferLockerId?: string | null;
+  fallbackLockerId?: string | null;
   pickupLocker: { id: string; code: string; shortName: string };
   dropoffLocker: { id: string; code: string; shortName: string };
+  transferLocker?: { id: string; code: string; shortName: string } | null;
   merchant: { shopName: string | null; fullName: string };
   student: { fullName: string } | null;
 }
@@ -103,8 +104,8 @@ export default function CounterWorkspace({ initialAccess }: { initialAccess: boo
       if (res.ok) {
         setNeedsAuth(false);
         setData(json);
-        if (!stationCode && json.stations.length > 0) {
-          setStationCode(json.stations[0].code);
+        if (json.stations.length > 0) {
+          setStationCode((prev) => prev || json.stations[0].code);
         }
       }
     } catch {
@@ -112,7 +113,7 @@ export default function CounterWorkspace({ initialAccess }: { initialAccess: boo
     } finally {
       setLoading(false);
     }
-  }, [stationCode]);
+  }, []);
 
   useEffect(() => {
     if (initialAccess) void loadData();
@@ -120,12 +121,22 @@ export default function CounterWorkspace({ initialAccess }: { initialAccess: boo
 
   async function handleQuickPudoLogin() {
     setLoading(true);
-    await fetch("/api/auth/demo-switch", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ role: "PUDO_PARTNER" }),
-    });
-    await loadData();
+    try {
+      const res = await fetch("/api/auth/demo-switch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role: "PUDO_PARTNER" }),
+      });
+      if (!res.ok) {
+        setFeedback({ ok: false, text: "Không thể chuyển sang tài khoản dùng thử Quầy PUDO." });
+        return;
+      }
+      await loadData();
+    } catch {
+      setFeedback({ ok: false, text: "Lỗi kết nối khi đăng nhập Quầy PUDO." });
+    } finally {
+      setLoading(false);
+    }
   }
 
   async function handleHandover(actionType: "RECEIVE_CUSTODY" | "RELEASE_HANDOVER") {
@@ -376,20 +387,26 @@ export default function CounterWorkspace({ initialAccess }: { initialAccess: boo
           ) : (
             <WorkTable headings={["Mã đơn", "Trạng thái", "Điểm ký gửi", "Mặt hàng", "Khối lượng"]}>
               {queue.map((order) => {
-                const dest = ["DROPPED_OFF_DEST", "PICKED_UP", "IN_TRANSIT"].includes(order.status);
+                const dest = ["DROPPED_OFF_DEST", "PICKED_UP", "IN_TRANSIT", "REROUTING_FALLBACK"].includes(
+                  order.status,
+                );
+                const statusText =
+                  activeTab === "stored"
+                    ? order.status === "DROPPED_OFF_DEST"
+                      ? "Chờ khách đọc OTP lấy"
+                      : order.status === "DEPOSITED_ORIGIN"
+                        ? "Chờ sinh viên nhận đơn"
+                        : "Chờ sinh viên tới quầy lấy"
+                    : order.status === "CREATED"
+                      ? "Chờ cửa hàng gửi"
+                      : "Sinh viên đang mang tới quầy";
                 return (
                   <WorkRow
                     key={order.id}
                     onOpen={() => setSelectedId(order.id)}
                     cells={[
                       order.trackingCode,
-                      activeTab === "stored"
-                        ? dest
-                          ? "Chờ khách lấy"
-                          : "Chờ sinh viên lấy"
-                        : dest
-                          ? "Đang tới quầy"
-                          : "Chờ cửa hàng gửi",
+                      statusText,
                       (dest ? order.dropoffLocker : order.pickupLocker).shortName,
                       order.itemTitle,
                       order.weightKg.toLocaleString("vi-VN") + " kg",
@@ -411,29 +428,45 @@ export default function CounterWorkspace({ initialAccess }: { initialAccess: boo
                 {selected.pickupLocker.shortName} → {selected.dropoffLocker.shortName}
               </p>
               <p>Cửa hàng · {selected.merchant.shopName || selected.merchant.fullName}</p>
-              <p>Sinh viên · {selected.student?.fullName || "Chưa có người nhận đơn"}</p>
+              <p>Sinh viên · {selected.student?.fullName || "Chưa có sinh viên nhận đơn"}</p>
               <p>Người nhận · {selected.recipientName}</p>
               {selected.status === "DROPPED_OFF_DEST" && (
-                <p>Mã nhận hàng · {selected.recipientOtp}</p>
+                <p className="rounded-lg bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900">
+                  Khách hàng hoặc người nhận hộ phải đọc đúng <b>mã OTP 6 số bí mật</b> trên trang
+                  tra cứu của họ để quầy xác nhận bàn giao (mã không hiển thị công khai tại quầy).
+                </p>
+              )}
+              {selected.status === "DEPOSITED_ORIGIN" && (
+                <p className="rounded-lg bg-slate-50 border border-border p-3 text-xs text-muted-foreground">
+                  Đơn đang chờ sinh viên nhận trên ứng dụng. Sau khi có sinh viên nhận, sinh viên sẽ
+                  đưa mã QR lấy hàng để quầy quét bàn giao.
+                </p>
               )}
               <Button
                 className="w-full"
+                disabled={selected.status === "DEPOSITED_ORIGIN"}
                 onClick={() => {
-                  const dest = ["DROPPED_OFF_DEST", "PICKED_UP", "IN_TRANSIT"].includes(
-                    selected.status,
-                  );
+                  const dest = [
+                    "DROPPED_OFF_DEST",
+                    "PICKED_UP",
+                    "IN_TRANSIT",
+                    "REROUTING_FALLBACK",
+                  ].includes(selected.status);
                   setStationCode((dest ? selected.dropoffLocker : selected.pickupLocker).code);
+                  // Never auto-fill secret buyer OTP; clear input when waiting for customer OTP
                   setCodeInput(
-                    selected.status === "DROPPED_OFF_DEST"
-                      ? selected.recipientOtp
-                      : selected.trackingCode,
+                    selected.status === "DROPPED_OFF_DEST" ? "" : selected.trackingCode,
                   );
                   setSelectedId(null);
                   setFeedback(null);
                   window.scrollTo(0, 0);
                 }}
               >
-                {activeTab === "stored" ? "Điền mã bàn giao" : "Điền mã nhận giữ"}
+                {selected.status === "DROPPED_OFF_DEST"
+                  ? "Chọn quầy này & nhập OTP khách đọc"
+                  : activeTab === "stored"
+                    ? "Điền mã bàn giao"
+                    : "Điền mã nhận giữ"}
               </Button>
             </div>
           )}

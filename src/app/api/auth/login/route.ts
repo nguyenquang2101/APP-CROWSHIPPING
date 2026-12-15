@@ -4,6 +4,12 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { setSessionCookie } from "@/lib/auth";
+import {
+  checkKioskRateLimit,
+  getClientIp,
+  recordKioskFailure,
+  resetKioskFailures,
+} from "@/lib/rate-limit";
 
 const loginSchema = z.object({
   email: z.string().email("Email không hợp lệ"),
@@ -22,8 +28,22 @@ export async function POST(request: Request) {
     }
 
     const email = parsed.data.email.trim().toLowerCase();
+    const clientIp = getClientIp(request);
+    const rateKey = `login:${email}`;
+    const limit = checkKioskRateLimit(rateKey, clientIp);
+    if (!limit.allowed) {
+      const mins = Math.max(1, Math.ceil(limit.retryAfterSeconds / 60));
+      return NextResponse.json(
+        {
+          error: `Đăng nhập sai quá nhiều lần. Vui lòng thử lại sau ${mins} phút.`,
+        },
+        { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds) } }
+      );
+    }
+
     const user = await prisma.user.findUnique({ where: { email } });
     if (!user) {
+      recordKioskFailure(rateKey, clientIp);
       return NextResponse.json(
         { error: "Email hoặc mật khẩu không chính xác" },
         { status: 401 }
@@ -32,12 +52,14 @@ export async function POST(request: Request) {
 
     const valid = await bcrypt.compare(parsed.data.password, user.passwordHash);
     if (!valid) {
+      recordKioskFailure(rateKey, clientIp);
       return NextResponse.json(
         { error: "Email hoặc mật khẩu không chính xác" },
         { status: 401 }
       );
     }
 
+    resetKioskFailures(rateKey, clientIp);
     setSessionCookie(user.id, user.role);
 
     return NextResponse.json({

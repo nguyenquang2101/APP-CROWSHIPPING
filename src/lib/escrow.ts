@@ -59,11 +59,12 @@ export async function releaseOrderHeldSlots(
       currentOrderId: orderId,
       status: { in: ["RESERVED", "OCCUPIED"] },
     },
-    select: { id: true, lockerId: true },
+    select: { id: true, lockerId: true, size: true },
   });
 
   if (heldSlots.length === 0) return 0;
 
+  let releasedCount = 0;
   for (const slot of heldSlots) {
     const freed = await tx.lockerSlot.updateMany({
       where: {
@@ -75,20 +76,24 @@ export async function releaseOrderHeldSlots(
     });
 
     if (freed.count > 0) {
-      const locker = await tx.smartLocker.findUnique({
+      releasedCount++;
+      const [availTotal, availSmall, availMedium] = await Promise.all([
+        tx.lockerSlot.count({ where: { lockerId: slot.lockerId, status: "AVAILABLE" } }),
+        tx.lockerSlot.count({ where: { lockerId: slot.lockerId, status: "AVAILABLE", size: "S" } }),
+        tx.lockerSlot.count({ where: { lockerId: slot.lockerId, status: "AVAILABLE", size: "M" } }),
+      ]);
+      await tx.smartLocker.update({
         where: { id: slot.lockerId },
-        select: { availableSlots: true, totalSlots: true },
+        data: {
+          availableSlots: availTotal,
+          smallSlotsAvail: availSmall,
+          mediumSlotsAvail: availMedium,
+        },
       });
-      if (locker && locker.availableSlots < locker.totalSlots) {
-        await tx.smartLocker.update({
-          where: { id: slot.lockerId },
-          data: { availableSlots: { increment: 1 } },
-        });
-      }
     }
   }
 
-  return heldSlots.length;
+  return releasedCount;
 }
 
 /**

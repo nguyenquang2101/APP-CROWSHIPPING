@@ -8,11 +8,11 @@ import { fromRecipient, fromStudent } from "@/lib/delivery-chat";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const { user, error } = await requireRole(["STUDENT", "MERCHANT", "ADMIN"]);
+  const { user, error } = await requireRole(["STUDENT", "MERCHANT", "ADMIN", "PUDO_PARTNER"]);
   if (error) return error;
 
   try {
-    if (user.role !== "STUDENT") {
+    if (user.role === "MERCHANT" || user.role === "ADMIN") {
       const cutoff = new Date(Date.now() - 24 * 3600000);
       const overdue = await prisma.order.findMany({
         where: {
@@ -27,13 +27,11 @@ export async function GET() {
         select: { id: true, trackingCode: true, dropoffLocker: { select: { shortName: true } } },
         take: 25,
       });
-      for (const order of overdue) {
-        const id = "overdue:" + user.id + ":" + order.id;
-        await prisma.notification.upsert({
-          where: { id },
-          update: {},
-          create: {
-            id,
+      if (overdue.length > 0) {
+        await prisma.notification.createMany({
+          skipDuplicates: true,
+          data: overdue.map((order) => ({
+            id: "overdue:" + user.id + ":" + order.id,
             userId: user.id,
             orderId: order.id,
             type: "OVERDUE",
@@ -42,7 +40,7 @@ export async function GET() {
               "Khách chưa lấy hàng ở " +
               order.dropoffLocker.shortName +
               ". Hãy nhắc khách đến nhận.",
-          },
+          })),
         });
       }
     }
@@ -75,7 +73,7 @@ const patchSchema = z.object({
 });
 
 export async function PATCH(request: Request) {
-  const { user, error } = await requireRole(["STUDENT", "MERCHANT", "ADMIN"]);
+  const { user, error } = await requireRole(["STUDENT", "MERCHANT", "ADMIN", "PUDO_PARTNER"]);
   if (error) return error;
 
   const body = await request.json().catch(() => ({}));
@@ -86,8 +84,9 @@ export async function PATCH(request: Request) {
 
   try {
     if (parsed.data.markAll) {
+      // Preserve unread delivery-chat messages (fromRecipient) so opening bell "mark all" never clears chat badges
       await prisma.notification.updateMany({
-        where: { userId: user.id, type: { not: fromStudent }, isRead: false },
+        where: { userId: user.id, type: { notIn: [fromStudent, fromRecipient] }, isRead: false },
         data: { isRead: true },
       });
     } else if (parsed.data.id) {

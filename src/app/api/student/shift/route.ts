@@ -30,6 +30,15 @@ export async function POST(request: Request) {
     }
 
     const { lineCode, durationMin } = parsed.data;
+    if (lineCode && (!user.studentIdVerified || user.verificationStatus !== "VERIFIED")) {
+      return NextResponse.json(
+        {
+          error:
+            "Tài khoản Sinh viên cần hoàn tất xác thực thẻ sinh viên trước khi bật Ca đi học ưu tiên.",
+        },
+        { status: 403 }
+      );
+    }
     const now = new Date();
     const endsAt = lineCode ? new Date(now.getTime() + durationMin * 60 * 1000) : null;
 

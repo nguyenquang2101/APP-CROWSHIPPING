@@ -4,6 +4,7 @@ import { PulseProvider } from "@/components/student/TransitPulse";
 import { RetryLoad } from "@/components/ui/RetryLoad";
 
 import React, { useCallback, useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import { SlidersHorizontal } from "lucide-react";
 import {
   AnimatedNumber,
@@ -14,10 +15,27 @@ import {
 } from "@/components/motion/MotionPrimitives";
 import Link from "next/link";
 import { OrderFeedTab } from "@/components/student/OrderFeedTab";
-import { ActiveTripsTab } from "@/components/student/ActiveTripsTab";
-import { RoutesTab } from "@/components/student/RoutesTab";
-import { WalletGreenTab } from "@/components/student/WalletGreenTab";
 import { ResponsiveSheet } from "@/components/ResponsiveSheet";
+
+const StudentTabSkeleton = () => (
+  <div className="space-y-3 py-4">
+    <div className="h-24 rounded-2xl bg-secondary animate-pulse" />
+    <div className="h-64 rounded-2xl bg-secondary animate-pulse" />
+  </div>
+);
+
+const ActiveTripsTab = dynamic(
+  () => import("@/components/student/ActiveTripsTab").then((m) => m.ActiveTripsTab),
+  { loading: StudentTabSkeleton }
+);
+const RoutesTab = dynamic(
+  () => import("@/components/student/RoutesTab").then((m) => m.RoutesTab),
+  { loading: StudentTabSkeleton }
+);
+const WalletGreenTab = dynamic(
+  () => import("@/components/student/WalletGreenTab").then((m) => m.WalletGreenTab),
+  { loading: StudentTabSkeleton }
+);
 import { UniWayCopilotDrawer, type CopilotDraftIssue } from "@/components/ai/UniWayCopilotDrawer";
 import { StudentOnboardingLayer } from "@/components/onboarding/StudentOnboardingLayer";
 import {
@@ -39,7 +57,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { formatVnd } from "@/lib/utils";
-import { getTrustTierSpec } from "@/lib/protection";
+import { getTrustTierSpec, PROTECTION_LIMITS } from "@/lib/protection";
 import {
   Compass,
   PackageCheck,
@@ -233,10 +251,23 @@ export default function StudentPortal({
     loadData,
   ]);
 
-  function showToast(msg: string) {
+  const showToast = useCallback((msg: string) => {
     setToast(msg);
     setTimeout(() => setToast((prev) => (prev === msg ? null : prev)), 5000);
-  }
+  }, []);
+
+  const handleOnboardingSwitchTab = useCallback((tab: TabId) => {
+    setActiveTab(tab);
+    window.scrollTo(0, 0);
+  }, []);
+
+  const handleStartPracticeOrder = useCallback(() => {
+    setPracticeStage("FEED");
+  }, []);
+
+  const handleEndPracticeOrder = useCallback(() => {
+    setPracticeStage(null);
+  }, []);
 
   function dismissOnboarding() {
     setShowOnboarding(false);
@@ -249,12 +280,22 @@ export default function StudentPortal({
 
   async function handleQuickDemoStudent() {
     setLoading(true);
-    await fetch("/api/auth/demo-switch", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ role: "STUDENT" }),
-    });
-    await loadData();
+    try {
+      const res = await fetch("/api/auth/demo-switch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role: "STUDENT" }),
+      });
+      if (!res.ok) {
+        setLoadNotice("Không thể bật chế độ dùng thử sinh viên. Vui lòng thử lại.");
+        setLoading(false);
+        return;
+      }
+      await loadData();
+    } catch {
+      setLoadNotice("Mất kết nối mạng khi chuyển sang chế độ dùng thử.");
+      setLoading(false);
+    }
   }
 
   async function handleToggleAvailability() {
@@ -312,7 +353,11 @@ export default function StudentPortal({
         );
         showToast(json.message);
         await loadData();
+      } else {
+        setLoadNotice(json.error || "Chưa cập nhật được chế độ ghép đơn.");
       }
+    } catch {
+      setLoadNotice("Mất kết nối khi lưu cài đặt ghép đơn.");
     } finally {
       setSavingPref(false);
     }
@@ -331,7 +376,11 @@ export default function StudentPortal({
       if (res.ok) {
         showToast(json.message);
         await loadData();
+      } else {
+        setLoadNotice(json.error || "Chưa đổi được ca ưu tiên trên tuyến.");
       }
+    } catch {
+      setLoadNotice("Mất kết nối khi cập nhật ca ưu tiên.");
     } finally {
       setSavingShift(false);
     }
@@ -469,7 +518,8 @@ export default function StudentPortal({
   );
   const trustSpec = getTrustTierSpec(data.trustSummary?.trustTier ?? data.user.trustTier);
   const streakCount = data.trustSummary?.safeDeliveryStreak ?? data.user.safeDeliveryStreak ?? 0;
-  const streakTarget = data.trustSummary?.streakTarget ?? 5;
+  const streakTarget = data.trustSummary?.streakTarget ?? PROTECTION_LIMITS.SAFE_STREAK_TARGET;
+  const streakBonusVnd = PROTECTION_LIMITS.SAFE_STREAK_BONUS_VND;
   const pendingBal = data.trustSummary?.pendingBalance ?? data.user.pendingBalance ?? 0;
 
   const tabs = [
@@ -665,9 +715,9 @@ export default function StudentPortal({
               <CardContent className="p-4 flex flex-wrap items-center justify-between gap-3">
                 <div className="space-y-1">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <h1 className="font-bold text-base sm:text-lg text-slate-900">
+                    <h2 className="font-bold text-base sm:text-lg text-slate-900">
                       {data.user.fullName}
-                    </h1>
+                    </h2>
                     {data.user.studentIdVerified ? (
                       <Badge variant="metro2a">
                         <ShieldCheck className="h-3 w-3" />
@@ -694,11 +744,11 @@ export default function StudentPortal({
                     · Hạn mức đơn: <b>≤ {formatVnd(trustSpec.maxOrderValueVnd)}</b>
                   </p>
 
-                  {/* Safe Delivery Streak Progress Bar (5/5 -> +15,000 VND bonus) */}
+                  {/* Safe Delivery Streak Progress Bar */}
                   <div className="pt-1 flex flex-wrap items-center gap-2 text-xs">
                     <span className="inline-flex items-center gap-1 font-bold text-orange-700 bg-orange-50 border border-orange-200 px-2 py-0.5 rounded-full">
                       <Flame className="h-3 w-3 text-orange-500" />
-                      Chuỗi an toàn: {streakCount}/{streakTarget} → Thưởng nóng +15.000đ
+                      Chuỗi an toàn: {streakCount}/{streakTarget} → Thưởng nóng +{formatVnd(streakBonusVnd)}
                     </span>
                     <span className="text-muted-foreground">{data.trustSummary?.upgradeHint}</span>
                   </div>
@@ -752,7 +802,7 @@ export default function StudentPortal({
                   )}
                 </div>
 
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   {(
                     [
                       {
@@ -1164,12 +1214,9 @@ export default function StudentPortal({
         userId={data.user.id}
         activeTab={activeTab}
         hasSavedRoutes={data.routes.some((r) => r.isActive)}
-        onSwitchTab={(tab) => {
-          setActiveTab(tab);
-          window.scrollTo(0, 0);
-        }}
-        onStartPracticeOrder={() => setPracticeStage("FEED")}
-        onEndPracticeOrder={() => setPracticeStage(null)}
+        onSwitchTab={handleOnboardingSwitchTab}
+        onStartPracticeOrder={handleStartPracticeOrder}
+        onEndPracticeOrder={handleEndPracticeOrder}
         onShowToast={showToast}
       />
 
@@ -1177,7 +1224,7 @@ export default function StudentPortal({
         roleContext="STUDENT"
         orderId={data.activeOrders[0]?.id}
         trackingCode={data.activeOrders[0]?.trackingCode}
-        bottomOffsetClass="bottom-20 md:bottom-5 right-4"
+        bottomOffsetClass="bottom-[calc(84px+env(safe-area-inset-bottom))] md:bottom-5 right-4"
         onApplySupportDraft={(draft: CopilotDraftIssue) => {
           const targetOrder = data.activeOrders[0] ?? null;
           if (targetOrder) {

@@ -28,6 +28,7 @@ export interface StudentUser {
   totalCo2Saved: number;
   completedOrders: number;
   ratingAvg: number;
+  isDemoAccount?: boolean;
 }
 
 export interface StudentRouteItem {
@@ -110,6 +111,7 @@ export interface StudentOrderItem {
   stationRoute?: RouteStationStop[];
   pickupLocker: MapLocker;
   dropoffLocker: MapLocker;
+  fallbackLocker?: MapLocker | null;
   merchant?: { shopName?: string | null; fullName: string };
   matchScore?: number;
   matchReason?: string;

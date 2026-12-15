@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { sendNotification } from "@/lib/notify";
 import { PROTECTION_LIMITS, computeNextTrustTier, getTrustTierSpec } from "@/lib/protection";
+import { maybeCreditMutualReferralBonus } from "@/lib/global-playbook";
 
 /**
  * Releases matured PENDING_HOLD student payouts (older than 2 hours without dispute)
@@ -106,16 +107,24 @@ export async function releaseMaturedPendingPayouts(studentId: string): Promise<n
         });
       }
 
+      const referralAward = await maybeCreditMutualReferralBonus(
+        tx,
+        studentId,
+        ord.id,
+        ord.trackingCode,
+      );
+
       return {
         rewardVnd: ord.rewardVnd,
         bonusVnd,
+        referralBonusVnd: referralAward.awarded ? referralAward.bonusVnd : 0,
         upgraded: nextTier !== student.trustTier ? nextTier : null,
-        newBalance: updatedUser.walletBalance,
+        newBalance: updatedUser.walletBalance + (referralAward.awarded ? referralAward.bonusVnd : 0),
       };
     });
 
     if (outcome) {
-      releasedTotal += outcome.rewardVnd + outcome.bonusVnd;
+      releasedTotal += outcome.rewardVnd + outcome.bonusVnd + outcome.referralBonusVnd;
       await sendNotification({
         userId: studentId,
         orderId: ord.id,
@@ -210,15 +219,23 @@ export async function releaseMaturedPendingPayouts(studentId: string): Promise<n
         });
       }
 
+      const referralAward = await maybeCreditMutualReferralBonus(
+        tx,
+        studentId,
+        leg.orderId,
+        leg.order.trackingCode,
+      );
+
       return {
         rewardVnd: leg.rewardVnd,
         bonusVnd,
+        referralBonusVnd: referralAward.awarded ? referralAward.bonusVnd : 0,
         upgraded: nextTier !== student.trustTier ? nextTier : null,
       };
     });
 
     if (outcome) {
-      releasedTotal += outcome.rewardVnd + outcome.bonusVnd;
+      releasedTotal += outcome.rewardVnd + outcome.bonusVnd + outcome.referralBonusVnd;
       await sendNotification({
         userId: studentId,
         orderId: leg.orderId,

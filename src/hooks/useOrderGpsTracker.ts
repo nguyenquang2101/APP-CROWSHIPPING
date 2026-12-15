@@ -72,7 +72,9 @@ export function useOrderGpsTracker({
 }: UseOrderGpsTrackerParams) {
   const isTrackableStatus =
     Boolean(orderId) &&
-    (orderStatus === "PICKED_UP" || orderStatus === "IN_TRANSIT");
+    (orderStatus === "PICKED_UP" ||
+      orderStatus === "IN_TRANSIT" ||
+      orderStatus === "REROUTING_FALLBACK");
 
   const [consentGiven, setConsentGiven] = useState<boolean>(false);
   const [trackingEnabled, setTrackingEnabled] = useState<boolean>(false);
@@ -109,6 +111,7 @@ export function useOrderGpsTracker({
   const watchIdRef = useRef<number | null>(null);
   const lastSentRef = useRef<{ lat: number; lng: number; timeMs: number } | null>(null);
   const sendingRef = useRef<boolean>(false);
+  const simIndexRef = useRef<number>(0);
   const onOrderUpdatedRef = useRef(onOrderUpdated);
   onOrderUpdatedRef.current = onOrderUpdated;
 
@@ -117,18 +120,23 @@ export function useOrderGpsTracker({
     [stationRoute, transitMode]
   );
 
-  // Sync initial labels when switching active order
+  // Reset tracking & simulator ONLY when switching to a different orderId
   useEffect(() => {
-    setCurrentLocationLabel(initialLocationLabel);
-    setEstimatedArrivalAt(initialEstimatedArrivalAt);
-    setLastGpsAt(initialLastGpsAt);
     setNearDestination(false);
     setDestDistanceM(null);
     setNearestStation(null);
     setLastAutoEventTitle(null);
     setSimRunning(false);
     setSimIndex(0);
+    simIndexRef.current = 0;
     lastSentRef.current = null;
+  }, [orderId]);
+
+  // Sync refreshed server metadata without interrupting an active simulator run
+  useEffect(() => {
+    setCurrentLocationLabel(initialLocationLabel);
+    setEstimatedArrivalAt(initialEstimatedArrivalAt);
+    setLastGpsAt(initialLastGpsAt);
   }, [orderId, initialLocationLabel, initialEstimatedArrivalAt, initialLastGpsAt]);
 
   // Restore saved consent & wake-lock capability on mount
@@ -479,25 +487,24 @@ export function useOrderGpsTracker({
       });
     };
 
-    // Push first point right away when starting
-    pushCurrentPoint(simIndex);
+    // Push current point right away when starting
+    pushCurrentPoint(simIndexRef.current);
 
     const intervalMs = simSpeed === 2 ? 1250 : 2500;
     const timer = setInterval(() => {
-      setSimIndex((prev) => {
-        const next = prev + 1;
-        if (next >= simWaypoints.length) {
-          setSimRunning(false);
-          return prev;
-        }
-        pushCurrentPoint(next);
-        return next;
-      });
+      if (typeof document !== "undefined" && document.hidden) return;
+      const next = simIndexRef.current + 1;
+      if (next >= simWaypoints.length) {
+        setSimRunning(false);
+        return;
+      }
+      simIndexRef.current = next;
+      setSimIndex(next);
+      pushCurrentPoint(next);
     }, intervalMs);
 
     return () => clearInterval(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [simRunning, simSpeed, isTrackableStatus, simWaypoints]);
+  }, [simRunning, simSpeed, isTrackableStatus, simWaypoints, sendPingToServer]);
 
   // Public Controls
   const acceptConsentAndStart = useCallback(() => {
@@ -544,11 +551,12 @@ export function useOrderGpsTracker({
     setConsentGiven(true);
     setErrorKind(null);
     setErrorMessage(null);
-    if (simIndex >= simWaypoints.length - 1) {
+    if (simIndexRef.current >= simWaypoints.length - 1) {
+      simIndexRef.current = 0;
       setSimIndex(0);
     }
     setSimRunning(true);
-  }, [isTrackableStatus, simWaypoints.length, simIndex]);
+  }, [isTrackableStatus, simWaypoints.length]);
 
   const pauseSimulator = useCallback(() => {
     setSimRunning(false);
@@ -556,6 +564,7 @@ export function useOrderGpsTracker({
 
   const resetSimulator = useCallback(() => {
     setSimRunning(false);
+    simIndexRef.current = 0;
     setSimIndex(0);
   }, []);
 

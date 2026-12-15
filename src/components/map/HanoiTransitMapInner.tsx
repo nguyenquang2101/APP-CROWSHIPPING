@@ -163,7 +163,7 @@ export default function HanoiTransitMapInner({
 
   return (
     <div
-      className={`relative w-full ${heightClass} rounded-2xl overflow-hidden border border-slate-200 shadow-sm`}
+      className={`relative isolate w-full ${heightClass} rounded-2xl overflow-hidden border border-slate-200 shadow-sm`}
     >
       <MapContainer
         fadeAnimation={!window.matchMedia("(prefers-reduced-motion: reduce)").matches}

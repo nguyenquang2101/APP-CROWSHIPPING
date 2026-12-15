@@ -186,9 +186,12 @@ export class ViettelSmartBoxAdapter implements LockerProviderAdapter {
   }
 
   async handleProviderWebhook(params: { headers: Headers; rawBody: string }) {
-    const secret = process.env.VIETTEL_SMARTBOX_WEBHOOK_SECRET || "viettel-sandbox-secret";
+    const secret = process.env.VIETTEL_SMARTBOX_WEBHOOK_SECRET?.trim() || "";
     const sig = params.headers.get("x-viettel-signature");
-    const verified = !process.env.VIETTEL_SMARTBOX_WEBHOOK_SECRET || verifyHmac(params.rawBody, sig, secret);
+    // Fail closed in production when webhook secret is not configured
+    const verified = secret
+      ? verifyHmac(params.rawBody, sig, secret)
+      : process.env.NODE_ENV !== "production";
     const body = JSON.parse(params.rawBody) as {
       eventType?: string;
       orderRef?: string;

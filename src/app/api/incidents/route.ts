@@ -44,13 +44,23 @@ export async function POST(request: Request) {
       );
     }
 
-    const order = await prisma.order.findUnique({ where: { id: parsed.data.orderId } });
+    const order = await prisma.order.findUnique({
+      where: { id: parsed.data.orderId },
+      include: { legs: { select: { studentId: true } } },
+    });
     if (!order) {
       return NextResponse.json({ error: "Không tìm thấy đơn hàng" }, { status: 404 });
     }
 
-    // Strict resource ownership check: only order's merchant, assigned student, or Admin may file incident
-    if (user.role !== "ADMIN" && order.merchantId !== user.id && order.studentId !== user.id) {
+    const isLegStudent = order.legs.some((l) => l.studentId === user.id);
+
+    // Strict resource ownership check: only order's merchant, assigned student (including Relay Leg 2), or Admin may file incident
+    if (
+      user.role !== "ADMIN" &&
+      order.merchantId !== user.id &&
+      order.studentId !== user.id &&
+      !isLegStudent
+    ) {
       return NextResponse.json(
         { error: "Bạn không có quyền báo cáo sự cố cho đơn hàng không thuộc tài khoản của mình." },
         { status: 403 },
@@ -68,9 +78,11 @@ export async function POST(request: Request) {
           payoutStatus: true,
           isRelay: true,
           buyerConfirmedAt: true,
+          legs: { select: { studentId: true } },
         },
       });
-      if (!current || (user.role === "STUDENT" && current.studentId !== user.id))
+      const currentLegStudent = current?.legs.some((l) => l.studentId === user.id) ?? false;
+      if (!current || (user.role === "STUDENT" && current.studentId !== user.id && !currentLegStudent))
         throw new HttpError(403, "Bạn không còn phụ trách đơn này.");
       if (
         current.buyerConfirmedAt ||
@@ -78,6 +90,17 @@ export async function POST(request: Request) {
         current.status === "INCIDENT"
       )
         throw new HttpError(409, "Đơn đã kết thúc hoặc đang được xử lý.");
+      // Never let a student or merchant lock out a buyer's OTP once the parcel is already waiting in destination locker
+      if (
+        current.status === "DROPPED_OFF_DEST" &&
+        user.role !== "ADMIN" &&
+        parsed.data.type !== "DELAY_TRANSIT"
+      ) {
+        throw new HttpError(
+          409,
+          "Kiện hàng đã nằm trong tủ đích chờ khách nhận. Nếu phát sinh sự cố tại tủ đích, vui lòng liên hệ Quản trị viên hỗ trợ mở khóa từ xa.",
+        );
+      }
       if (
         await tx.incidentReport.count({
           where: {

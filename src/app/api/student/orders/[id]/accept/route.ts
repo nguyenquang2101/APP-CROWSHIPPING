@@ -167,6 +167,16 @@ export async function POST(request: Request, { params }: { params: { id: string 
           );
         }
 
+        if (
+          candidateLeg.originLocker.status !== "ACTIVE" ||
+          candidateLeg.destLocker.status !== "ACTIVE"
+        ) {
+          throw new HttpError(
+            409,
+            "Trạm lấy hoặc trả của chặng tiếp sức hiện đang tạm bảo trì, vui lòng chọn đơn khác.",
+          );
+        }
+
         assertLegTransition(candidateLeg.status, "MATCHED", "STUDENT_ACCEPT_LEG");
 
         const claimedLeg = await tx.orderLeg.updateMany({
@@ -248,6 +258,15 @@ export async function POST(request: Request, { params }: { params: { id: string 
         throw new HttpError(
           409,
           "Đơn hàng vừa có sinh viên khác nhận hoặc chưa sẵn sàng nhận đơn.",
+        );
+      }
+      if (
+        targetOrder.pickupLocker.status !== "ACTIVE" ||
+        targetOrder.dropoffLocker.status !== "ACTIVE"
+      ) {
+        throw new HttpError(
+          409,
+          "Trạm tủ đi hoặc tủ đích của đơn hàng hiện đang bảo trì, vui lòng chọn đơn khác.",
         );
       }
       assertOrderTransition(targetOrder.status, "MATCHED", "STUDENT_ACCEPT");

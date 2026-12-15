@@ -524,6 +524,21 @@ export async function POST(request: Request) {
               throw new HttpError(409, "Ngăn tủ đã hết chỗ. Vui lòng chọn điểm khác.");
           }
 
+          await tx.orderTrackingEvent.create({
+            data: {
+              orderId: order.id,
+              eventCode: "ORDER_CREATED",
+              title: "Cửa hàng tạo đơn hàng loạt CSV & giữ chỗ điểm gửi",
+              description: `Đã tạm giữ an toàn ${d.pricing.merchantFeeVnd.toLocaleString("vi-VN")}đ và xuất tem VOID-${trackingCode}.`,
+              locationName: d.pickup.name,
+              slotNumber: pickupSlotCode,
+              lat: d.pickup.lat,
+              lng: d.pickup.lng,
+              actorRole: "MERCHANT",
+              actorName: user.shopName || user.fullName,
+            },
+          });
+
           createdList.push(order);
         }
 
@@ -541,7 +556,7 @@ export async function POST(request: Request) {
         });
 
         return createdList;
-      });
+      }, { timeout: 25000 });
 
       return NextResponse.json(
         {

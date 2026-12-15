@@ -13,8 +13,11 @@ import {
 } from "@/lib/escrow";
 import { sendNotification } from "@/lib/notify";
 import { dispatchMerchantWebhook } from "@/lib/merchant-webhook";
+import { encryptAccessCode } from "@/lib/lockers/vault";
 
 export const dynamic = "force-dynamic";
+
+const RETURN_WINDOW_DAYS = 7;
 
 const returnSchema = z.object({
   returnLockerId: z.string().min(1, "Vui lòng chọn trạm Smart Locker gửi trả gần nhất"),
@@ -23,6 +26,8 @@ const returnSchema = z.object({
     .trim()
     .min(5, "Vui lòng nhập lý do đổi/trả hàng (tối thiểu 5 ký tự)")
     .max(240),
+  externalPickupSlot: z.string().trim().max(32).optional(),
+  externalPickupCode: z.string().trim().max(64).optional(),
 });
 
 function randomSixDigits(): string {
@@ -85,6 +90,18 @@ export async function POST(request: Request, { params }: { params: { token: stri
       );
     }
 
+    if (parentOrder.completedAt) {
+      const elapsedMs = Date.now() - new Date(parentOrder.completedAt).getTime();
+      if (elapsedMs > RETURN_WINDOW_DAYS * 24 * 3600 * 1000) {
+        return NextResponse.json(
+          {
+            error: `Đơn hàng đã quá thời hạn ${RETURN_WINDOW_DAYS} ngày đổi/trả tự động qua Smart Locker. Vui lòng liên hệ trực tiếp Nhà bán hàng.`,
+          },
+          { status: 400 },
+        );
+      }
+    }
+
     const returnPickupLocker = await prisma.smartLocker.findUnique({
       where: { id: parsed.data.returnLockerId },
     });
@@ -96,11 +113,25 @@ export async function POST(request: Request, { params }: { params: { token: stri
     }
 
     let returnDestLocker = parentOrder.pickupLocker;
-    if (returnDestLocker.id === returnPickupLocker.id) {
-      const fallback = await prisma.smartLocker.findFirst({
-        where: { status: "ACTIVE", id: { not: returnPickupLocker.id } },
-      });
-      if (fallback) returnDestLocker = fallback;
+    if (returnDestLocker.id === returnPickupLocker.id || returnDestLocker.status !== "ACTIVE") {
+      const fallback =
+        (await prisma.smartLocker.findFirst({
+          where: {
+            status: "ACTIVE",
+            lineCode: returnDestLocker.lineCode,
+            id: { not: returnPickupLocker.id },
+          },
+        })) ??
+        (await prisma.smartLocker.findFirst({
+          where: { status: "ACTIVE", id: { not: returnPickupLocker.id } },
+        }));
+      if (!fallback) {
+        return NextResponse.json(
+          { error: "Trạm nhận hàng hoàn trả của Cửa hàng hiện đang bảo trì, vui lòng thử lại sau." },
+          { status: 409 },
+        );
+      }
+      returnDestLocker = fallback;
     }
 
     const transitMode: "METRO" | "BUS" =
@@ -132,6 +163,14 @@ export async function POST(request: Request, { params }: { params: { token: stri
 
     const neededSize = parentOrder.lengthCm > 25 || parentOrder.heightCm > 10 ? "M" : "S";
     const reservesPhysicalSlot = shouldReservePhysicalSlot(returnPickupLocker.integrationMode);
+    const isPudoOrigin = returnPickupLocker.integrationMode === "PUDO_COUNTER";
+    const isByolOrigin = returnPickupLocker.integrationMode === "PASSTHROUGH_BYOL";
+    const byolSlot = parsed.data.externalPickupSlot?.trim().toUpperCase() || null;
+    const byolCodePlain = parsed.data.externalPickupCode?.trim() || null;
+    const hasValidByolCode = Boolean(byolSlot && byolCodePlain && byolCodePlain.length >= 4);
+    // PUDO counters & BYOL lockers without external PIN require physical handover first (CREATED) before dispatching students
+    const initialReturnStatus =
+      isPudoOrigin || (isByolOrigin && !hasValidByolCode) ? "CREATED" : "DEPOSITED_ORIGIN";
 
     const returnOrder = await prisma.$transaction(async (tx) => {
       if (
@@ -179,8 +218,11 @@ export async function POST(request: Request, { params }: { params: { token: stri
       // 3. Reserve physical LockerSlot ONLY for PARTNER_API lockers (no slot leak on PUDO/BYOL)
       let freeSlotId: string | null = null;
       let freeSlotSize = neededSize;
-      let pickupSlotCode =
-        returnPickupLocker.integrationMode === "PUDO_COUNTER" ? "QUAY-01" : "BYOL-RETURN";
+      let pickupSlotCode = isPudoOrigin
+        ? "QUAY-01"
+        : isByolOrigin
+          ? byolSlot || "BYOL-WAIT"
+          : "M01";
 
       if (reservesPhysicalSlot) {
         const freeSlot =
@@ -214,6 +256,9 @@ export async function POST(request: Request, { params }: { params: { token: stri
           pickupLockerId: returnPickupLocker.id,
           dropoffLockerId: returnDestLocker.id,
           pickupSlotCode,
+          externalPickupSlot: isByolOrigin ? byolSlot : null,
+          externalPickupCode:
+            isByolOrigin && hasValidByolCode ? encryptAccessCode(byolCodePlain) : null,
           isReturn: true,
           parentOrderId: parentOrder.id,
           returnReason: parsed.data.returnReason,
@@ -250,7 +295,10 @@ export async function POST(request: Request, { params }: { params: { token: stri
           sealCode: `VOID-${trackingCode}`,
           currentLat: returnPickupLocker.lat,
           currentLng: returnPickupLocker.lng,
-          currentLocationLabel: `Chờ SV lấy hàng hoàn trả · ${returnPickupLocker.shortName}`,
+          currentLocationLabel:
+            initialReturnStatus === "CREATED"
+              ? `Chờ khách gửi hàng hoàn tại ${returnPickupLocker.shortName}`
+              : `Chờ SV lấy hàng hoàn trả · ${returnPickupLocker.shortName}`,
           qrPickupCode: `PICK-${trackingCode}`,
           otpPickup: randomSixDigits(),
           qrDropoffCode: `DROP-${trackingCode}`,
@@ -260,8 +308,8 @@ export async function POST(request: Request, { params }: { params: { token: stri
           recipientPhoneLast4: extractPhoneLast4(parentOrder.merchant.phoneMasked),
           recipientOtp: randomSixDigits(),
           recipientPickupToken: generateSecureTrackToken(),
-          status: "DEPOSITED_ORIGIN",
-          depositedAt: new Date(),
+          status: initialReturnStatus,
+          depositedAt: initialReturnStatus === "DEPOSITED_ORIGIN" ? new Date() : null,
         },
         include: {
           pickupLocker: true,
@@ -323,8 +371,11 @@ export async function POST(request: Request, { params }: { params: { token: stri
       await tx.orderTrackingEvent.create({
         data: {
           orderId: created.id,
-          eventCode: "DEPOSITED_AT_ORIGIN",
-          title: "Khách đã nạp đơn hoàn trả chiều về",
+          eventCode: initialReturnStatus === "CREATED" ? "ORDER_CREATED" : "DEPOSITED_AT_ORIGIN",
+          title:
+            initialReturnStatus === "CREATED"
+              ? "Khách đã tạo yêu cầu hoàn trả — Chờ bàn giao tại điểm gửi"
+              : "Khách đã nạp đơn hoàn trả chiều về",
           description: `Lý do: ${parsed.data.returnReason}. Đã trích tạm giữ ${pricing.merchantFeeVnd.toLocaleString("vi-VN")}đ từ ví Shop.`,
           locationName: returnPickupLocker.name,
           slotNumber: pickupSlotCode,
@@ -360,10 +411,35 @@ export async function POST(request: Request, { params }: { params: { token: stri
       },
     });
 
+    // Sanitized response: NEVER expose merchant's recipientOtp, recipientPickupToken, or internal student codes!
     return NextResponse.json(
       {
-        returnOrder,
-        message: `Đã tạo đơn hoàn trả ${returnOrder.trackingCode} tại ${returnPickupLocker.shortName} (Ngăn ${returnOrder.pickupSlotCode}) và đẩy lên bảng tin cho sinh viên chiều về!`,
+        returnOrder: {
+          id: returnOrder.id,
+          trackingCode: returnOrder.trackingCode,
+          status: returnOrder.status,
+          pickupSlotCode: returnOrder.pickupSlotCode,
+          returnReason: returnOrder.returnReason,
+          merchantFeeVnd: returnOrder.merchantFeeVnd,
+          pickupLocker: {
+            id: returnOrder.pickupLocker.id,
+            code: returnOrder.pickupLocker.code,
+            shortName: returnOrder.pickupLocker.shortName,
+            name: returnOrder.pickupLocker.name,
+            integrationMode: returnOrder.pickupLocker.integrationMode,
+          },
+          dropoffLocker: {
+            id: returnOrder.dropoffLocker.id,
+            code: returnOrder.dropoffLocker.code,
+            shortName: returnOrder.dropoffLocker.shortName,
+            name: returnOrder.dropoffLocker.name,
+          },
+          createdAt: returnOrder.createdAt,
+        },
+        message:
+          returnOrder.status === "CREATED"
+            ? `Đã tạo đơn hoàn trả ${returnOrder.trackingCode}! Vui lòng mang kiện hàng và đọc mã ${returnOrder.trackingCode} tại ${returnPickupLocker.shortName} để nhân viên nhận giữ và gọi sinh viên chiều về.`
+            : `Đã tạo đơn hoàn trả ${returnOrder.trackingCode} tại ${returnPickupLocker.shortName} (Ngăn ${returnOrder.pickupSlotCode}) và đẩy lên bảng tin cho sinh viên chiều về!`,
       },
       { status: 201 },
     );

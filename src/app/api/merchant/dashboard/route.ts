@@ -57,6 +57,7 @@ export async function GET() {
           incidentReports: { orderBy: { createdAt: "desc" } },
         },
         orderBy: { createdAt: "desc" },
+        take: 100,
       }),
       prisma.walletTransaction.findMany({
         where: { userId: user.id },
@@ -81,6 +82,7 @@ export async function GET() {
           },
         },
         orderBy: { createdAt: "desc" },
+        take: 50,
       }),
       prisma.paymentOrder.findMany({
         where: { userId: user.id },
@@ -89,14 +91,15 @@ export async function GET() {
       }),
     ]);
 
-    const totalSavedVsMotorbike = orders.reduce(
+    const nonCancelledOrders = orders.filter((o) => o.status !== "CANCELLED");
+    const totalSavedVsMotorbike = nonCancelledOrders.reduce(
       (sum, o) => sum + Math.max(0, o.motorbikeCompareVnd - o.merchantFeeVnd),
       0
     );
     const avgSavingsPercent =
-      orders.length > 0
+      nonCancelledOrders.length > 0
         ? Math.round(
-            (orders.reduce(
+            (nonCancelledOrders.reduce(
               (acc, o) =>
                 acc +
                 (o.motorbikeCompareVnd > 0
@@ -104,12 +107,12 @@ export async function GET() {
                   : 0.3),
               0
             ) /
-              orders.length) *
+              nonCancelledOrders.length) *
               100
           )
         : 30;
     const totalCo2Saved = Number(
-      orders.reduce((sum, o) => sum + o.co2SavedKg, 0).toFixed(2)
+      nonCancelledOrders.reduce((sum, o) => sum + o.co2SavedKg, 0).toFixed(2)
     );
 
     const sanitizedOrders = orders.map(({ externalPickupCode, externalDropoffCode, ...rest }) => ({
@@ -130,7 +133,7 @@ export async function GET() {
         totalOrders: orders.length,
         awaitingDeposit: orders.filter((o) => o.status === "CREATED").length,
         inProgress: orders.filter((o) =>
-          ["DEPOSITED_ORIGIN", "MATCHED", "PICKED_UP", "IN_TRANSIT"].includes(o.status)
+          ["DEPOSITED_ORIGIN", "MATCHED", "PICKED_UP", "IN_TRANSIT", "REROUTING_FALLBACK"].includes(o.status)
         ).length,
         readyForRecipient: orders.filter((o) => o.status === "DROPPED_OFF_DEST").length,
         completed: orders.filter((o) => o.status === "COMPLETED").length,
