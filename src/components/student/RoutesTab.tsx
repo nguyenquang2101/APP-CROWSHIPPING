@@ -5,6 +5,10 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { MapLocker } from "@/components/map/HanoiTransitMap";
+import {
+  HANOI_STUDENT_ROUTE_PRESETS,
+  type HanoiStudentRoutePreset,
+} from "@/lib/hanoi-transit";
 import type { StudentRouteItem } from "./types";
 import {
   Train,
@@ -106,6 +110,21 @@ export function RoutesTab({ routes, lockers, onRefresh }: RoutesTabProps) {
     setSelectedDays((prev) =>
       prev.includes(dayKey) ? prev.filter((d) => d !== dayKey) : [...prev, dayKey],
     );
+  }
+
+  function applyCampusPreset(preset: HanoiStudentRoutePreset) {
+    setError(null);
+    setMode(preset.mode);
+    setLineCode(preset.lineCode);
+    setSelectedDays(preset.daysOfWeek);
+    setScheduleSlot(preset.scheduleSlot);
+    setIsPeakHour(preset.isPeakHour);
+    setLabel(preset.shortTitle);
+    const active = lockers.filter((l) => l.status === "ACTIVE");
+    const orig = active.find((l) => l.code === preset.originCode);
+    const dest = active.find((l) => l.code === preset.destCode);
+    if (orig) setOriginLockerId(orig.id);
+    if (dest) setDestLockerId(dest.id);
   }
 
   async function handleCreate(e: React.FormEvent) {
@@ -389,6 +408,27 @@ export function RoutesTab({ routes, lockers, onRefresh }: RoutesTabProps) {
           </CardHeader>
           <CardContent>
             <form onSubmit={handleCreate} className="space-y-3 text-xs">
+              {/* 1-Tap Hanoi Campus Route Presets */}
+              <div className="rounded-xl border border-emerald-200 bg-brand-soft/50 p-2.5 space-y-1.5">
+                <p className="font-bold text-foreground flex items-center gap-1">
+                  <Sparkles className="h-3.5 w-3.5 text-brand" />
+                  Điền nhanh tuyến trường ĐH Hà Nội (1 chạm)
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {HANOI_STUDENT_ROUTE_PRESETS.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => applyCampusPreset(p)}
+                      className="rounded-lg border border-emerald-200 bg-white hover:bg-emerald-50 px-2.5 py-1.5 text-left text-[11px] font-semibold text-slate-800 transition-colors"
+                    >
+                      <span className="block font-bold text-brand">{p.shortTitle}</span>
+                      <span className="text-[10px] text-muted-foreground">{p.campusNote}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {error && (
                 <p className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-red-700 font-medium">
                   {error}

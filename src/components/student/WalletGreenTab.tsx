@@ -6,10 +6,12 @@ import { GreenCommunity, Achievement } from "./GreenCommunity";
 import { AnimatedNumber, SpringProgressBar } from "@/components/motion/MotionPrimitives";
 import { ResponsiveSheet } from "@/components/ResponsiveSheet";
 import React, { useState } from "react";
+import Link from "next/link";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { formatVnd } from "@/lib/utils";
+import { VN_COLLABORATOR_TAX_RULES } from "@/lib/legal-compliance";
 import type { StudentDashboardData } from "./types";
 import {
   Wallet,
@@ -24,6 +26,8 @@ import {
   Check,
   ShieldCheck,
   Lock,
+  Download,
+  Scale,
 } from "lucide-react";
 
 interface WalletGreenTabProps {
@@ -348,6 +352,35 @@ export function WalletGreenTab({ data, onWithdrawSuccess }: WalletGreenTabProps)
           )}
 
           <IncomeCalculator campus={user.campusArea} />
+
+          {/* Collaborator Tax Transparency & CSV Statement Export */}
+          <Card className="border-emerald-200 bg-white">
+            <CardContent className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 text-xs">
+              <div className="space-y-1">
+                <p className="text-sm font-bold text-foreground flex items-center gap-2">
+                  <Scale className="h-4 w-4 text-brand shrink-0" />
+                  Minh bạch Thuế TNCN Cộng tác viên &amp; Sao kê Đối soát
+                </p>
+                <p className="text-muted-foreground leading-relaxed">
+                  Theo Thông tư 111/2013/TT-BTC, mỗi lệnh rút dưới{" "}
+                  <b className="text-foreground">
+                    {formatVnd(VN_COLLABORATOR_TAX_RULES.WITHHOLDING_THRESHOLD_VND)}/lần
+                  </b>{" "}
+                  được nhận <b className="text-brand">100% thực lĩnh (0đ khấu trừ thuế tại nguồn)</b>.{" "}
+                  <Link href="/legal#five-party-escrow-tax" className="font-semibold text-brand underline">
+                    Xem quy chế pháp lý
+                  </Link>
+                </p>
+              </div>
+              <Button asChild variant="outline" size="sm" className="shrink-0">
+                <a href="/api/student/wallet/statement" download>
+                  <Download className="h-3.5 w-3.5 text-brand" />
+                  Tải Sao kê (.CSV)
+                </a>
+              </Button>
+            </CardContent>
+          </Card>
+
           {/* Wallet Transactions Ledger */}
           <Card>
             <CardHeader className="pb-3">
@@ -458,6 +491,12 @@ export function WalletGreenTab({ data, onWithdrawSuccess }: WalletGreenTabProps)
                       onChange={(e) => setAmountVnd(e.target.value)}
                       className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold"
                     />
+                    <p className="text-[11px] text-muted-foreground mt-1">
+                      {(parseInt(amountVnd, 10) || 0) >=
+                      VN_COLLABORATOR_TAX_RULES.WITHHOLDING_THRESHOLD_VND
+                        ? "Lưu ý: Lệnh chi trả ≥ 2.000.000đ/lần thuộc diện tạm khấu trừ 10% thuế TNCN vãng lai theo TT 111/2013/TT-BTC. Bạn có thể chia nhỏ lệnh rút dưới 2.000.000đ nếu chưa đến ngưỡng nộp thuế năm."
+                        : "✓ Dưới 2.000.000đ/lần: Giải ngân 100% thực lĩnh, 0đ phí rút và 0đ khấu trừ thuế tại nguồn."}
+                    </p>
                   </div>
 
                   <div>

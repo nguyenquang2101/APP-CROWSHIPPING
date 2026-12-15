@@ -17,6 +17,7 @@ import {
 } from "@/lib/escrow";
 import { withIdempotency } from "@/lib/order-state-machine";
 import { evaluateRelaySuggestion, PROHIBITED_KEYWORDS } from "@/lib/relay";
+import { isValidVietnamPhone, normalizeVietnamPhone } from "@/lib/legal-compliance";
 
 export const dynamic = "force-dynamic";
 
@@ -41,7 +42,13 @@ const bulkRowSchema = z.object({
     .default(300000),
   protectionTier: z.enum(["BASIC", "PLUS"]).optional(),
   recipientName: z.string().trim().min(2),
-  recipientPhone: z.string().trim().min(8),
+  recipientPhone: z
+    .string()
+    .trim()
+    .refine(
+      isValidVietnamPhone,
+      "SĐT người nhận không đúng chuẩn số Việt Nam (10 số, đầu 03/05/07/08/09)"
+    ),
   peakLevel: z.enum(["PEAK", "OFF_PEAK"]).optional().default("OFF_PEAK"),
 });
 
@@ -54,7 +61,7 @@ const bulkPayloadSchema = z.object({
 });
 
 function maskPhone(phone: string): string {
-  const digits = phone.replace(/\D/g, "");
+  const digits = normalizeVietnamPhone(phone).replace(/\D/g, "");
   if (digits.length < 7) return "090***0000";
   return `${digits.slice(0, 3)}***${digits.slice(-4)}`;
 }

@@ -26,6 +26,8 @@ import {
   History,
   UserCheck,
   Truck,
+  XCircle,
+  RefreshCw,
 } from "lucide-react";
 
 interface MerchantOrdersTabProps {
@@ -33,6 +35,7 @@ interface MerchantOrdersTabProps {
   onOpenPrintModal: (order: MerchantOrderItem) => void;
   onQuickDeposit: (order: MerchantOrderItem) => Promise<void>;
   onOpenIncident: (order: MerchantOrderItem) => void;
+  onOrderMutated?: (message: string) => Promise<void>;
 }
 
 function getTimelineStage(status: string): number {
@@ -61,6 +64,7 @@ export function MerchantOrdersTab({
   onOpenPrintModal,
   onQuickDeposit,
   onOpenIncident,
+  onOrderMutated,
 }: MerchantOrdersTabProps) {
   const [detailId, setDetailId] = useState<string | null>(null);
   const detailOrder = orders.find((o) => o.id === detailId);
@@ -71,7 +75,70 @@ export function MerchantOrdersTab({
   const [sealPreviewOrder, setSealPreviewOrder] = useState<MerchantOrderItem | null>(null);
   const [custodyOrder, setCustodyOrder] = useState<MerchantOrderItem | null>(null);
   const [busyDepositId, setBusyDepositId] = useState<string | null>(null);
+  const [busyActionId, setBusyActionId] = useState<string | null>(null);
   const [chatOrder, setChatOrder] = useState<MerchantOrderItem | null>(null);
+
+  async function handleCancelOrder(order: MerchantOrderItem) {
+    const matchedAgeMin = order.matchedAt
+      ? Math.floor((Date.now() - new Date(order.matchedAt).getTime()) / 60000)
+      : 0;
+    const hasMatchedStudent =
+      order.status === "MATCHED" ||
+      Boolean(order.legs?.some((l) => l.status === "MATCHED"));
+    const confirmMsg =
+      hasMatchedStudent && matchedAgeMin >= 2
+        ? `Hủy đơn ${order.trackingCode}?\n\nLưu ý công bằng: Sinh viên đã nhận đơn từ ${matchedAgeMin} phút trước và đang di chuyển tới tủ, hệ thống sẽ trích 5.000đ bù công di chuyển cho sinh viên và hoàn phần tiền tạm giữ còn lại về Ví Cửa hàng.`
+        : `Xác nhận hủy đơn ${order.trackingCode} và hoàn 100% tiền tạm giữ (${formatVnd(order.merchantFeeVnd)}) về Ví Cửa hàng?`;
+
+    if (!window.confirm(confirmMsg)) return;
+    setBusyActionId(order.id);
+    try {
+      const res = await fetch(`/api/merchant/orders/${order.id}/cancel`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          reason: "Cửa hàng chủ động hủy đơn trên Cổng Nhà bán hàng",
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        alert(json.error || "Không thể hủy đơn hàng");
+        return;
+      }
+      setDetailId(null);
+      if (onOrderMutated) await onOrderMutated(json.message);
+    } catch {
+      alert("Lỗi kết nối máy chủ khi hủy đơn hàng.");
+    } finally {
+      setBusyActionId(null);
+    }
+  }
+
+  async function handleRequeueStale(order: MerchantOrderItem) {
+    if (
+      !window.confirm(
+        `Sinh viên nhận đơn ${order.trackingCode} đã quá 30 phút chưa ghé tủ lấy hàng.\nMở lại đơn cho sinh viên trên chuyến tàu/xe kế tiếp?`
+      )
+    ) {
+      return;
+    }
+    setBusyActionId(order.id);
+    try {
+      const res = await fetch(`/api/orders/${order.id}/requeue-stale`, {
+        method: "POST",
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        alert(json.error || "Chưa thể đổi sinh viên khác");
+        return;
+      }
+      if (onOrderMutated) await onOrderMutated(json.message);
+    } catch {
+      alert("Lỗi kết nối khi mở lại đơn.");
+    } finally {
+      setBusyActionId(null);
+    }
+  }
 
   const filtered = useMemo(() => {
     return orders.filter((o) => {
@@ -400,19 +467,54 @@ export function MerchantOrdersTab({
                     </div>
 
                     {order.status !== "COMPLETED" && order.status !== "CANCELLED" && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => {
-                          setDetailId(null);
-                          onOpenIncident(order);
-                        }}
-                        className="text-xs text-red-600 hover:bg-red-50 hover:text-red-700"
-                      >
-                        <ShieldAlert className="h-3.5 w-3.5" />
-                        Báo sự cố / Yêu cầu bảo hiểm
-                      </Button>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(order.status === "MATCHED" ||
+                          order.legs?.some((l) => l.status === "MATCHED")) &&
+                          (!order.matchedAt ||
+                            Date.now() - new Date(order.matchedAt).getTime() >= 30 * 60 * 1000) && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={busyActionId === order.id}
+                              onClick={() => void handleRequeueStale(order)}
+                              className="text-xs border-amber-300 text-amber-900 hover:bg-amber-50"
+                            >
+                              <RefreshCw className="h-3.5 w-3.5" />
+                              Đổi SV khác (&gt;30p chưa lấy)
+                            </Button>
+                          )}
+                        {["CREATED", "DEPOSITED_ORIGIN", "MATCHED"].includes(order.status) &&
+                          !order.pickedUpAt &&
+                          !order.legs?.some((l) =>
+                            ["PICKED_UP", "IN_TRANSIT", "COMPLETED"].includes(l.status)
+                          ) && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={busyActionId === order.id}
+                              onClick={() => void handleCancelOrder(order)}
+                              className="text-xs border-red-200 text-red-700 hover:bg-red-50"
+                            >
+                              <XCircle className="h-3.5 w-3.5" />
+                              Hủy đơn &amp; Hoàn tạm giữ
+                            </Button>
+                          )}
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => {
+                            setDetailId(null);
+                            onOpenIncident(order);
+                          }}
+                          className="text-xs text-red-600 hover:bg-red-50 hover:text-red-700"
+                        >
+                          <ShieldAlert className="h-3.5 w-3.5" />
+                          Báo sự cố / Bảo hiểm
+                        </Button>
+                      </div>
                     )}
                   </div>
                 </CardContent>

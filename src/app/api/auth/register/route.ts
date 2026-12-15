@@ -8,14 +8,32 @@ import { calculateAge } from "@/lib/utils";
 import { PARCEL_LIMITS, HANOI_CAMPUS_AREAS } from "@/lib/hanoi-constants";
 import { generateReferralCode } from "@/lib/global-playbook";
 import { checkKioskRateLimit, getClientIp, recordKioskFailure } from "@/lib/rate-limit";
+import {
+  detectHanoiUniversityByEmail,
+  isStrongSignupPassword,
+  isValidVietnamPhone,
+  normalizeVietnamPhone,
+} from "@/lib/legal-compliance";
 
 const registerSchema = z.object({
   email: z.string().email("Email không hợp lệ"),
-  password: z.string().min(6, "Mật khẩu tối thiểu 6 ký tự"),
+  password: z
+    .string()
+    .min(8, "Mật khẩu cần tối thiểu 8 ký tự (bao gồm cả chữ và số)")
+    .refine(isStrongSignupPassword, "Mật khẩu cần tối thiểu 8 ký tự, gồm ít nhất 1 chữ cái và 1 chữ số"),
   fullName: z.string().min(2, "Vui lòng nhập họ và tên đầy đủ"),
-  phone: z.string().min(9, "Số điện thoại không hợp lệ"),
+  phone: z
+    .string()
+    .refine(
+      isValidVietnamPhone,
+      "Vui lòng nhập số điện thoại Việt Nam hợp lệ (10 số, bắt đầu bằng 03, 05, 07, 08, 09)"
+    ),
   role: z.enum(["STUDENT", "MERCHANT"]),
   dob: z.string().min(8, "Vui lòng nhập ngày sinh"),
+  legalConsentAccepted: z.literal(true, {
+    message:
+      "Vui lòng tích đồng ý Quy chế vận chuyển, Danh mục hàng cấm & Chính sách bảo vệ dữ liệu cá nhân (NĐ 13/2023/NĐ-CP).",
+  }),
   universityName: z.string().optional(),
   campusArea: z.string().optional(),
   studentCode: z.string().optional(),
@@ -26,7 +44,7 @@ const registerSchema = z.object({
 });
 
 function maskPhone(phone: string): string {
-  const digits = phone.replace(/\D/g, "");
+  const digits = normalizeVietnamPhone(phone).replace(/\D/g, "");
   if (digits.length < 7) return "090***0000";
   return `${digits.slice(0, 3)}***${digits.slice(-4)}`;
 }
@@ -69,6 +87,7 @@ export async function POST(request: Request) {
     }
 
     const email = data.email.trim().toLowerCase();
+    const eduInfo = detectHanoiUniversityByEmail(email);
     const existing = await prisma.user.findUnique({ where: { email } });
     if (existing) {
       return NextResponse.json(
@@ -207,7 +226,9 @@ export async function POST(request: Request) {
           data.role === "STUDENT"
             ? referrerName
               ? `Đăng ký thành công với Mã giới thiệu của ${referrerName}! Sau khi xác thực thẻ SV và hoàn thành đơn đầu tiên, cả hai sẽ nhận ngay thưởng nóng +15.000đ.`
-              : "Đăng ký thành công! Đã xác nhận đủ ≥ 18 tuổi, hồ sơ thẻ sinh viên đã được gửi tới đội ngũ vận hành UniWay để phê duyệt."
+              : eduInfo.isEduEmail
+                ? `Đăng ký thành công! Hệ thống đã ghi nhận email sinh viên chính quy (${email}) và chuyển hồ sơ thẻ SV sang luồng ưu tiên duyệt nhanh.`
+                : "Đăng ký thành công! Đã xác nhận đủ ≥ 18 tuổi, hồ sơ thẻ sinh viên đã được gửi tới đội ngũ vận hành UniWay để phê duyệt."
             : "Đăng ký Nhà bán hàng thành công! Hãy nạp tiền vào ví qua mã VietQR để tạo đơn giao hàng.",
       },
       { status: 201 }

@@ -4,6 +4,8 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireRole } from "@/lib/auth";
 import { isOrderPrivacyScrubbed, scrubMessageContent } from "@/lib/global-playbook";
+import { internalOrderMessageError } from "@/lib/delivery-chat";
+import { checkUploadRateLimit, getClientIp } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -42,7 +44,8 @@ async function authorizeOrderChat(orderId: string, userId: string, role: string)
   return {
     status: 200 as const,
     error: null,
-    privacyScrubbed: isOrderPrivacyScrubbed(order),
+    orderStatus: order.status,
+    privacyScrubbed: isOrderPrivacyScrubbed(order) || order.status === "CANCELLED",
   };
 }
 
@@ -88,8 +91,22 @@ export async function POST(
   }
   if (access.privacyScrubbed && user.role !== "ADMIN") {
     return NextResponse.json(
-      { error: "Đơn hàng đã hoàn tất & đóng vòng — hộp thoại đã tự động ẩn thông tin liên hệ để bảo vệ quyền riêng tư." },
+      {
+        error:
+          access.orderStatus === "CANCELLED"
+            ? "Đơn hàng đã hủy — hộp thoại trao đổi đã đóng."
+            : "Đơn hàng đã hoàn tất & đóng vòng — hộp thoại đã tự động ẩn thông tin liên hệ để bảo vệ quyền riêng tư.",
+      },
       { status: 403 }
+    );
+  }
+
+  const clientIp = getClientIp(request);
+  const rl = checkUploadRateLimit(`order-msg:${user.id}`, clientIp, 30);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Bạn gửi tin nhắn quá nhanh. Vui lòng đợi ít giây rồi thử lại." },
+      { status: 429 }
     );
   }
 
@@ -98,6 +115,11 @@ export async function POST(
     const parsed = msgSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json({ error: "Nội dung tin nhắn không hợp lệ" }, { status: 400 });
+    }
+
+    const guardrailError = internalOrderMessageError(parsed.data.content, user.role);
+    if (guardrailError) {
+      return NextResponse.json({ error: guardrailError }, { status: 400 });
     }
 
     const message = await prisma.orderMessage.create({

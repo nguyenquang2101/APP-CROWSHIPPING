@@ -8,6 +8,20 @@ import { evaluateOrderMatch, type LockerSummary, type RouteWithLockers } from ".
 import { buildPickupReminderMessage, deriveLivePickupState } from "../src/lib/tracking";
 import { PROTECTION_LIMITS } from "../src/lib/protection";
 import { encryptAccessCode, decryptAccessCode } from "../src/lib/lockers/vault";
+import { internalOrderMessageError } from "../src/lib/delivery-chat";
+import {
+  detectHanoiUniversityByEmail,
+  isStrongSignupPassword,
+  isValidVietnamPhone,
+  normalizeVietnamPhone,
+  UNIWAY_LEGAL_PILLARS,
+  VN_COLLABORATOR_TAX_RULES,
+} from "../src/lib/legal-compliance";
+import {
+  estimateStudentCommuteImpact,
+  getHanoiTransitAdvisory,
+  HANOI_STUDENT_ROUTE_PRESETS,
+} from "../src/lib/hanoi-transit";
 
 const lockerS1: LockerSummary = {
   id: "s1",
@@ -210,4 +224,88 @@ test("Safe delivery streak constants and BYOL secret encryption round-trip clean
   const enc = encryptAccessCode("849201");
   assert.ok(enc && enc !== "849201");
   assert.equal(decryptAccessCode(enc), "849201");
+});
+
+test("Vietnam phone normalization, strong password, and Hanoi .edu.vn detection work accurately", () => {
+  assert.equal(normalizeVietnamPhone("+84 984-521-000"), "0984521000");
+  assert.equal(isValidVietnamPhone("0984521000"), true);
+  assert.equal(isValidVietnamPhone("+84356789123"), true);
+  assert.equal(isValidVietnamPhone("02437663311"), true); // Hanoi landline
+  assert.equal(isValidVietnamPhone("123456789"), false);
+  assert.equal(isValidVietnamPhone("0111222333"), false);
+
+  assert.equal(isStrongSignupPassword("short1"), false);
+  assert.equal(isStrongSignupPassword("onlyletters"), false);
+  assert.equal(isStrongSignupPassword("12345678"), false);
+  assert.equal(isStrongSignupPassword("UniWay2026"), true);
+
+  const utc = detectHanoiUniversityByEmail("221230888@st.utc.edu.vn");
+  assert.equal(utc.isEduEmail, true);
+  assert.equal(utc.universityName, "ĐH Giao thông Vận tải (UTC)");
+  assert.equal(utc.campusArea, "Cầu Giấy – Xuân Thủy");
+
+  const hust = detectHanoiUniversityByEmail("nam.nv@sis.hust.edu.vn");
+  assert.equal(hust.isEduEmail, true);
+  assert.equal(hust.universityName, "ĐH Bách khoa Hà Nội (HUST)");
+  assert.equal(hust.campusArea, "Bách – Kinh – Xây");
+
+  const gmail = detectHanoiUniversityByEmail("student@gmail.com");
+  assert.equal(gmail.isEduEmail, false);
+  assert.equal(gmail.universityName, null);
+
+  assert.equal(UNIWAY_LEGAL_PILLARS.length, 4);
+  assert.equal(VN_COLLABORATOR_TAX_RULES.WITHHOLDING_THRESHOLD_VND, 2_000_000);
+});
+
+test("Internal order chat blocks PII, OTPs, and off-platform COD solicitation while allowing Admin", () => {
+  assert.equal(
+    internalOrderMessageError("Shop đã đặt gọn gói hàng vào ngăn tủ rồi nhé!", "MERCHANT"),
+    null
+  );
+  // Blocks phone numbers, 6-digit OTPs, emails, URLs
+  assert.ok(internalOrderMessageError("Gọi số 0987654321 cho mình", "MERCHANT"));
+  assert.ok(internalOrderMessageError("Mã OTP là 654321", "STUDENT"));
+  assert.ok(internalOrderMessageError("Kết bạn zalo nhé", "MERCHANT"));
+  assert.ok(internalOrderMessageError("Bạn ứng tiền mặt thu hộ giúp shop 200k nhé", "MERCHANT"));
+  // Admin can post operational hotline / support details
+  assert.equal(
+    internalOrderMessageError("Tổng đài điều phối UniWay 19006868 đã mở ngăn S02.", "ADMIN"),
+    null
+  );
+});
+
+test("Hanoi Metro/Bus operating clock (UTC+7) and student commute impact estimator match real transit", () => {
+  // 07:30 Hanoi === 00:30 UTC -> MORNING_PEAK
+  const morningPeak = getHanoiTransitAdvisory(new Date("2026-12-15T00:30:00.000Z"));
+  assert.equal(morningPeak.phase, "MORNING_PEAK");
+  assert.equal(morningPeak.isOperating, true);
+  assert.equal(morningPeak.isPeak, true);
+  assert.equal(morningPeak.recommendLightParcel, true);
+
+  // 14:00 Hanoi === 07:00 UTC -> OFF_PEAK
+  const offPeak = getHanoiTransitAdvisory(new Date("2026-12-15T07:00:00.000Z"));
+  assert.equal(offPeak.phase, "OFF_PEAK");
+  assert.equal(offPeak.isOperating, true);
+  assert.equal(offPeak.isPeak, false);
+
+  // 21:45 Hanoi === 14:45 UTC -> LAST_TRAIN_WARNING (before 22:00 close)
+  const lastTrain = getHanoiTransitAdvisory(new Date("2026-12-15T14:45:00.000Z"));
+  assert.equal(lastTrain.phase, "LAST_TRAIN_WARNING");
+  assert.equal(lastTrain.isLastTrainWindow, true);
+
+  // 23:15 Hanoi === 16:15 UTC -> OVERNIGHT_CLOSED
+  const overnight = getHanoiTransitAdvisory(new Date("2026-12-15T16:15:00.000Z"));
+  assert.equal(overnight.phase, "OVERNIGHT_CLOSED");
+  assert.equal(overnight.isOperating, false);
+
+  const impact = estimateStudentCommuteImpact({
+    transitMode: "METRO",
+    stationCount: 6,
+    extraTimeMin: 5,
+    rewardVnd: 21_000,
+  });
+  assert.equal(impact.inVehicleMin, 15);
+  assert.equal(impact.totalEstimatedMin, 20);
+  assert.equal(impact.metroPassSharePct, 15); // 21,000 / 140,000 = 15%
+  assert.equal(HANOI_STUDENT_ROUTE_PRESETS.length, 6);
 });

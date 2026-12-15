@@ -60,7 +60,12 @@ export async function POST(request: Request, { params }: { params: { id: string 
       }
 
       const isMerchantOrAdminCancel = user.role === "MERCHANT" || user.role === "ADMIN";
-      const affectedStudentId = matchedRelayLeg ? user.id : order.studentId;
+      const anyMatchedRelayLeg = order.isRelay
+        ? order.legs.find((l) => l.status === "MATCHED" && l.studentId)
+        : null;
+      const affectedStudentId = matchedRelayLeg
+        ? user.id
+        : anyMatchedRelayLeg?.studentId ?? order.studentId;
       let refundedVnd = 0;
       let releasedSlots = 0;
       let eventLocker = order.pickupLocker;
@@ -103,9 +108,14 @@ export async function POST(request: Request, { params }: { params: { id: string 
           );
         }
 
+        const hasStartedRelayLeg = order.legs.some((l) =>
+          ["PICKED_UP", "IN_TRANSIT", "COMPLETED"].includes(l.status)
+        );
         if (
           isMerchantOrAdminCancel &&
-          !["CREATED", "DEPOSITED_ORIGIN", "MATCHED"].includes(order.status)
+          (!["CREATED", "DEPOSITED_ORIGIN", "MATCHED"].includes(order.status) ||
+            order.pickedUpAt !== null ||
+            hasStartedRelayLeg)
         ) {
           throw new HttpError(409, "Chỉ có thể hủy đơn khi hàng chưa được sinh viên lấy khỏi tủ đi.");
         }

@@ -20,6 +20,7 @@ import { isValidEvidencePhotoUrl, withIdempotency } from "@/lib/order-state-mach
 import { dispatchMerchantWebhook } from "@/lib/merchant-webhook";
 import { SERVICE_TIER_METADATA } from "@/lib/lockers/types";
 import { encryptAccessCode } from "@/lib/lockers/vault";
+import { isValidVietnamPhone, normalizeVietnamPhone } from "@/lib/legal-compliance";
 
 const extraDropoffSchema = z.object({
   dropoffLockerId: z.string().min(1, "Vui lòng chọn tủ đích cho điểm trả thêm"),
@@ -27,7 +28,13 @@ const extraDropoffSchema = z.object({
   weightKg: z.number().positive("Trọng lượng phải lớn hơn 0 kg"),
   declaredValueVnd: z.number().int().min(20000).optional().default(200000),
   recipientName: z.string().trim().min(2, "Vui lòng nhập tên người nhận điểm thêm"),
-  recipientPhone: z.string().trim().min(9, "Vui lòng nhập SĐT người nhận điểm thêm"),
+  recipientPhone: z
+    .string()
+    .trim()
+    .refine(
+      isValidVietnamPhone,
+      "SĐT người nhận ở điểm trả thêm không đúng chuẩn số Việt Nam (10 số, đầu 03/05/07/08/09)"
+    ),
 });
 
 const createOrderSchema = z.object({
@@ -54,7 +61,13 @@ const createOrderSchema = z.object({
   packagingConfirmed: z.boolean().optional().default(true),
   peakLevel: z.enum(["PEAK", "OFF_PEAK"]).default("OFF_PEAK"),
   recipientName: z.string().trim().min(2, "Vui lòng nhập tên người nhận cuối"),
-  recipientPhone: z.string().trim().min(9, "Vui lòng nhập SĐT người nhận cuối"),
+  recipientPhone: z
+    .string()
+    .trim()
+    .refine(
+      isValidVietnamPhone,
+      "Vui lòng nhập SĐT người nhận hợp lệ tại Việt Nam (10 số, bắt đầu bằng 03, 05, 07, 08, 09)"
+    ),
   noProhibited: z.boolean(),
   noPerishableOrFlammable: z.boolean(),
   shockproofPacked: z.boolean(),
@@ -67,7 +80,7 @@ const createOrderSchema = z.object({
 });
 
 function maskPhone(phone: string): string {
-  const digits = phone.replace(/\D/g, "");
+  const digits = normalizeVietnamPhone(phone).replace(/\D/g, "");
   if (digits.length < 7) return "090***0000";
   return `${digits.slice(0, 3)}***${digits.slice(-4)}`;
 }

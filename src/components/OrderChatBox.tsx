@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Send, ShieldCheck } from "lucide-react";
-import { deliveryMessageError } from "@/lib/delivery-chat";
+import { deliveryMessageError, internalOrderMessageError } from "@/lib/delivery-chat";
 
 interface ChatMessage {
   id: string;
@@ -31,6 +31,11 @@ const studentReplies = [
   "Mình sẽ báo khi đến nơi.",
 ];
 const recipientReplies = ["Bạn dự kiến đến lúc nào?", "Nhắn mình khi đến tủ nhé.", "Cảm ơn bạn!"];
+const merchantReplies = [
+  "Shop đã dán kỹ tem niêm phong, gói hàng gọn nhẹ.",
+  "Cảm ơn bạn, nhờ bạn đặt ngay ngắn vào ngăn tủ nhé!",
+  "Nếu ngăn tủ kẹt chốt bạn nhắn ngay trên đây nhé.",
+];
 
 function messageId() {
   if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
@@ -57,7 +62,9 @@ export function OrderChatBox(props: OrderChatBoxProps) {
       ? studentReplies
       : currentRole === "RECIPIENT"
         ? recipientReplies
-        : [];
+        : currentRole === "MERCHANT"
+          ? merchantReplies
+          : [];
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [text, setText] = useState("");
   const [loading, setLoading] = useState(true);
@@ -147,7 +154,9 @@ export function OrderChatBox(props: OrderChatBoxProps) {
   async function submit() {
     const content = text.trim();
     if (!content || sending || closed) return;
-    const issue = delivery && deliveryMessageError(content);
+    const issue = delivery
+      ? deliveryMessageError(content)
+      : internalOrderMessageError(content, currentRole);
     if (issue) {
       setSendError(issue);
       return;

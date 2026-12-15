@@ -20,6 +20,7 @@ import { ResponsiveSheet } from "@/components/ResponsiveSheet";
 import { formatVnd } from "@/lib/utils";
 import { getTrustTierSpec } from "@/lib/protection";
 import { getProviderMeta, SERVICE_TIER_METADATA } from "@/lib/lockers/types";
+import { estimateStudentCommuteImpact, getHanoiTransitAdvisory } from "@/lib/hanoi-transit";
 import { PRACTICE_ORDER_ID } from "@/components/onboarding/practice-order";
 import type { BundlingSummary, StudentOrderItem, TrustSummary } from "./types";
 import {
@@ -31,6 +32,9 @@ import {
   Package,
   RotateCcw,
   SlidersHorizontal,
+  Clock,
+  Ticket,
+  ShieldCheck,
 } from "lucide-react";
 
 function searchable(value: string) {
@@ -54,7 +58,15 @@ interface OrderFeedTabProps {
   onPracticeAccept?: () => void;
 }
 
-type FeedFilter = "ALL" | "BEST" | "METRO_2A" | "METRO_3" | "BUS" | "RELAY" | "RETURN";
+type FeedFilter =
+  | "ALL"
+  | "BEST"
+  | "LIGHT_PEAK"
+  | "METRO_2A"
+  | "METRO_3"
+  | "BUS"
+  | "RELAY"
+  | "RETURN";
 
 function getTransitLine(order: StudentOrderItem) {
   const line = (order.pickupLocker.lineCode + " " + order.recommendedLine).toUpperCase();
@@ -116,6 +128,7 @@ export function OrderFeedTab({
   const routeOrders = useMemo(() => {
     return visibleOrders.filter((o) => {
       if (filter === "BEST") return (o.matchScore ?? 0) >= 85;
+      if (filter === "LIGHT_PEAK") return o.weightKg <= 1.2;
       if (filter === "METRO_2A")
         return o.transitMode === "METRO" && o.pickupLocker.lineCode === "2A";
       if (filter === "METRO_3") return o.transitMode === "METRO" && o.pickupLocker.lineCode === "3";
@@ -215,9 +228,11 @@ export function OrderFeedTab({
   const filtered = practice
     ? orders
     : matches.filter((o) => !selectedLocker || o.pickupLockerId === selectedLocker);
+  const transitAdvisory = useMemo(() => getHanoiTransitAdvisory(), []);
   const filterOptions: { id: FeedFilter; label: string }[] = [
     { id: "ALL", label: "Mọi tuyến" },
     { id: "BEST", label: "Khớp tuyến ≥ 85%" },
+    { id: "LIGHT_PEAK", label: "Gọn ba lô ≤ 1,2 kg" },
     { id: "METRO_2A", label: "Metro 2A" },
     { id: "METRO_3", label: "Metro 3" },
     { id: "BUS", label: "Xe buýt" },
@@ -241,6 +256,36 @@ export function OrderFeedTab({
 
   return (
     <div className="min-w-0 w-full space-y-4">
+      {/* Live Hanoi Metro & Bus Operating Clock & Backpack Etiquette Strip */}
+      {!practice && (
+        <div
+          className={`rounded-2xl border px-4 py-3 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+            transitAdvisory.tone === "rose"
+              ? "border-rose-200 bg-rose-50/80 text-rose-950"
+              : transitAdvisory.tone === "amber"
+                ? "border-amber-200 bg-[#FFFBEB] text-amber-950"
+                : "border-emerald-200 bg-brand-soft/65 text-brand-deep"
+          }`}
+        >
+          <div className="space-y-0.5 min-w-0">
+            <p className="font-bold flex items-center gap-1.5 flex-wrap">
+              <Clock className="h-3.5 w-3.5 shrink-0" />
+              <span>{transitAdvisory.studentHeadline}</span>
+            </p>
+            <p className="opacity-90 leading-relaxed">{transitAdvisory.studentTip}</p>
+          </div>
+          {transitAdvisory.recommendLightParcel && filter !== "LIGHT_PEAK" && (
+            <button
+              type="button"
+              onClick={() => setFilter("LIGHT_PEAK")}
+              className="shrink-0 rounded-xl bg-white border border-amber-300 px-3 py-1.5 font-bold text-amber-900 hover:bg-amber-100/70"
+            >
+              Lọc đơn gọn ≤ 1,2 kg
+            </button>
+          )}
+        </div>
+      )}
+
       {!practice && (
         <PickupFinder
           origin={origin}
@@ -570,6 +615,35 @@ export function OrderFeedTab({
                 </p>
               </div>
             </div>
+
+            {/* Hanoi Student Class-Time Estimator & Metro Pass Equivalent */}
+            {(() => {
+              const impact = estimateStudentCommuteImpact({
+                transitMode: detailOrder.transitMode,
+                stationCount: detailOrder.stationCount,
+                extraTimeMin: detailOrder.extraTimeMin,
+                rewardVnd: detailOrder.rewardVnd,
+              });
+              return (
+                <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-1.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-foreground flex items-center gap-1.5">
+                      <Clock className="h-3.5 w-3.5 text-brand" />
+                      Ước tính thời gian kịp giờ lên lớp: ~{impact.totalEstimatedMin} phút
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-sun-soft border border-amber-200 px-2 py-0.5 font-bold text-amber-900">
+                      <Ticket className="h-3 w-3" />
+                      Bù {impact.metroPassSharePct}% vé tháng Metro HSSV
+                    </span>
+                  </div>
+                  <p className="text-muted-foreground">
+                    ~{impact.inVehicleMin} phút ngồi trên tàu/xe + ~{impact.lockerHandlingMin} phút
+                    mở tủ 2 đầu. Gói hàng bỏ gọn trong ba lô, đeo phía trước ngực khi tàu đông theo
+                    nội quy Hanoi Metro.
+                  </p>
+                </div>
+              );
+            })()}
 
             {/* 100% Transparent 3-Line Earnings Breakdown */}
             <div className="rounded-xl bg-brand-soft border border-emerald-200 p-3.5 space-y-2">

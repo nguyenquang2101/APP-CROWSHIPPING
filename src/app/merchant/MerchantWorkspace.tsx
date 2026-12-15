@@ -332,6 +332,10 @@ export default function MerchantWorkspace({
             orders={data.orders}
             onOpenPrintModal={(o) => setPrintOrder(o)}
             onQuickDeposit={handleQuickDeposit}
+            onOrderMutated={async (msg) => {
+              showToast(msg);
+              await loadData();
+            }}
             onOpenIncident={(o) => {
               setIncidentOrder(o);
               setIncidentType("LOCKER_FAULT");

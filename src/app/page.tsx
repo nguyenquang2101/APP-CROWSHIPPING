@@ -251,6 +251,9 @@ export default async function HomePage() {
           <Link className="py-2 hover:text-brand" href="/pudo">
             Điểm ký gửi
           </Link>
+          <Link className="py-2 hover:text-brand" href="/legal">
+            Pháp lý &amp; Bảo mật
+          </Link>
           <Link className="py-2 hover:text-brand" href="/admin">
             Quản trị
           </Link>

@@ -2,6 +2,7 @@
 import { validLoad } from "@/lib/parcel-guards";
 
 import React, { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -22,6 +23,7 @@ import {
   type DeliveryServiceTier,
 } from "@/lib/lockers/types";
 import { MERCHANT_DEMO_BRANCHES } from "@/lib/global-playbook";
+import { getHanoiTransitAdvisory } from "@/lib/hanoi-transit";
 import type { MerchantOrderItem } from "./types";
 import {
   AlertTriangle,
@@ -84,6 +86,7 @@ export function CreateOrderTab({
   onCreated,
 }: CreateOrderTabProps) {
   const activeLockers = useMemo(() => lockers.filter((l) => l.status === "ACTIVE"), [lockers]);
+  const transitAdvisory = useMemo(() => getHanoiTransitAdvisory(), []);
 
   const defaultPickup =
     activeLockers.find((l) => l.code === "S1")?.id || activeLockers[0]?.id || "";
@@ -593,6 +596,26 @@ export function CreateOrderTab({
 
         <CardContent>
           <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+            {/* Real-Time Hanoi Metro & Bus Operating Window Advisory for Merchant */}
+            <div
+              className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 ${
+                !transitAdvisory.isOperating || transitAdvisory.isLastTrainWindow
+                  ? "border-amber-200 bg-[#FFFBEB] text-amber-950"
+                  : "border-emerald-200 bg-brand-soft/60 text-brand-deep"
+              }`}
+            >
+              <span className="leading-relaxed">
+                <b>Nhịp tuyến Hà Nội ({transitAdvisory.clockVi}):</b> {transitAdvisory.merchantTip}
+              </span>
+              <Link
+                href="/legal#postal-metro-safety"
+                target="_blank"
+                className="font-bold text-brand underline shrink-0"
+              >
+                Quy chuẩn hàng hóa &amp; pháp lý
+              </Link>
+            </div>
+
             {error && (
               <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-red-700 font-semibold flex items-start gap-2">
                 <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />

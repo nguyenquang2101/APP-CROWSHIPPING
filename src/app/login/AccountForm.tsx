@@ -1,12 +1,18 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "framer-motion";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { FadeIn, SPRING_SNAPPY, StepTransition } from "@/components/motion/MotionPrimitives";
 import { HANOI_CAMPUS_AREAS } from "@/lib/hanoi-constants";
+import {
+  detectHanoiUniversityByEmail,
+  isStrongSignupPassword,
+  isValidVietnamPhone,
+} from "@/lib/legal-compliance";
 import {
   GraduationCap,
   Store,
@@ -31,8 +37,8 @@ export default function AccountForm() {
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  const [loginEmail, setLoginEmail] = useState("sinhvien.demo@uniway.vn");
-  const [loginPassword, setLoginPassword] = useState("Demo@1234");
+  const [loginEmail, setLoginEmail] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
 
   const [regRole, setRegRole] = useState<"STUDENT" | "MERCHANT">("STUDENT");
   const [fullName, setFullName] = useState("");
@@ -43,11 +49,12 @@ export default function AccountForm() {
   const [campusArea, setCampusArea] = useState<string>(HANOI_CAMPUS_AREAS[0].key);
   const [universityName, setUniversityName] = useState(HANOI_CAMPUS_AREAS[0].universities[0]);
   const [studentCode, setStudentCode] = useState("");
-  const [studentCardPreview, setStudentCardPreview] = useState<string>(
-    "/demo/student-card-utc.svg",
-  );
+  const [studentCardPreview, setStudentCardPreview] = useState<string>("");
   const [referralCode, setReferralCode] = useState("");
+  const [legalConsentAccepted, setLegalConsentAccepted] = useState(false);
   const [uploadingCard, setUploadingCard] = useState(false);
+
+  const eduDetection = detectHanoiUniversityByEmail(email);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -151,6 +158,18 @@ export default function AccountForm() {
     e.preventDefault();
     setError(null);
     setSuccessMsg(null);
+    if (!isValidVietnamPhone(phone)) {
+      setError("Vui lòng nhập số điện thoại di động Việt Nam hợp lệ (10 số, bắt đầu 03/05/07/08/09).");
+      return;
+    }
+    if (!isStrongSignupPassword(password)) {
+      setError("Mật khẩu cần tối thiểu 8 ký tự, bao gồm cả chữ cái và chữ số.");
+      return;
+    }
+    if (!legalConsentAccepted) {
+      setError("Vui lòng tích đồng ý Quy chế pháp lý & Chính sách bảo vệ dữ liệu cá nhân UniWay.");
+      return;
+    }
     setLoading(true);
     try {
       const res = await fetch("/api/auth/register", {
@@ -163,10 +182,12 @@ export default function AccountForm() {
           password,
           phone,
           dob,
+          legalConsentAccepted,
           campusArea,
           universityName: regRole === "STUDENT" ? universityName : undefined,
           studentCode: regRole === "STUDENT" ? studentCode : undefined,
-          studentCardUrl: regRole === "STUDENT" ? studentCardPreview : undefined,
+          studentCardUrl:
+            regRole === "STUDENT" && studentCardPreview ? studentCardPreview : undefined,
           referralCode:
             regRole === "STUDENT" && referralCode.trim() ? referralCode.trim() : undefined,
           shopName: regRole === "MERCHANT" ? shopName : undefined,
@@ -309,6 +330,20 @@ export default function AccountForm() {
                       </div>
                     </div>
 
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                      <span>Muốn xem thử nhanh không cần gõ?</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLoginEmail("sinhvien.demo@uniway.vn");
+                          setLoginPassword("Demo@1234");
+                        }}
+                        className="font-semibold text-brand hover:underline"
+                      >
+                        Điền nhanh tài khoản SV mẫu
+                      </button>
+                    </div>
+
                     <Button type="submit" size="lg" disabled={loading} className="w-full">
                       {loading ? "Đang xác thực..." : "Đăng nhập ngay"}
                       <ArrowRight className="h-4 w-4" />
@@ -376,20 +411,34 @@ export default function AccountForm() {
                     <div className="grid sm:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-sm font-medium text-foreground mb-1">
-                          Email *
+                          Email {regRole === "STUDENT" ? "(ưu tiên .edu.vn)" : "*"}
                         </label>
                         <input
                           type="email"
                           required
                           value={email}
-                          onChange={(e) => setEmail(e.target.value)}
-                          placeholder="ban@email.vn"
+                          onChange={(e) => {
+                            const nextEmail = e.target.value;
+                            setEmail(nextEmail);
+                            if (regRole === "STUDENT") {
+                              const detected = detectHanoiUniversityByEmail(nextEmail);
+                              if (detected.campusArea) setCampusArea(detected.campusArea);
+                              if (detected.universityName) setUniversityName(detected.universityName);
+                            }
+                          }}
+                          placeholder={regRole === "STUDENT" ? "mssv@st.utc.edu.vn hoặc Gmail" : "shop@email.vn"}
                           className={inputCls}
                         />
+                        {regRole === "STUDENT" && eduDetection.isEduEmail && (
+                          <p className="mt-1 text-xs font-semibold text-brand">
+                            ✓ Nhận diện email sinh viên chính quy{" "}
+                            {eduDetection.universityName ? `(${eduDetection.universityName})` : "(.edu.vn)"}
+                          </p>
+                        )}
                       </div>
                       <div>
                         <label className="block text-sm font-medium text-foreground mb-1">
-                          Số điện thoại (ẩn với đối tác) *
+                          Số điện thoại (ẩn 2 chiều) *
                         </label>
                         <input
                           type="tel"
@@ -404,15 +453,15 @@ export default function AccountForm() {
 
                     <div>
                       <label className="block text-sm font-medium text-foreground mb-1">
-                        Mật khẩu (tối thiểu 6 ký tự) *
+                        Mật khẩu (tối thiểu 8 ký tự, gồm chữ và số) *
                       </label>
                       <input
                         type="password"
                         required
-                        minLength={6}
+                        minLength={8}
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        placeholder="••••••"
+                        placeholder="Ít nhất 8 ký tự chữ + số"
                         className={inputCls}
                       />
                     </div>
@@ -492,9 +541,13 @@ export default function AccountForm() {
                                 className="hidden"
                               />
                             </label>
-                            {studentCardPreview.startsWith("/api/uploads/") && (
+                            {studentCardPreview.startsWith("/api/uploads/") ? (
                               <p className="text-xs text-brand font-medium mt-1">
-                                Đã tải ảnh thẻ sinh viên thành công
+                                ✓ Đã tải ảnh thẻ sinh viên lên kho lưu trữ riêng tư
+                              </p>
+                            ) : (
+                              <p className="text-[11px] text-muted-foreground mt-1">
+                                Bắt buộc tải ảnh chụp mặt trước thẻ SV để xác thực độ tuổi ≥ 18.
                               </p>
                             )}
                           </div>
@@ -543,6 +596,49 @@ export default function AccountForm() {
                         </div>
                       </div>
                     )}
+
+                    {/* Mandatory Vietnam Legal & PDPD Consent Checkbox */}
+                    <label className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-brand-soft/60 p-3.5 text-xs text-slate-700 cursor-pointer leading-relaxed">
+                      <input
+                        type="checkbox"
+                        required
+                        checked={legalConsentAccepted}
+                        onChange={(e) => setLegalConsentAccepted(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 rounded accent-[#047857] shrink-0"
+                      />
+                      <span>
+                        {regRole === "STUDENT" ? (
+                          <>
+                            Tôi cam kết đủ <b>≥ 18 tuổi</b>, tham gia với tư cách{" "}
+                            <b>cộng tác viên giao nhận độc lập</b> (không ứng tiền mặt, tuân thủ Nội
+                            quy hành khách Hanoi Metro &amp; Xe buýt) và đồng ý xử lý dữ liệu thẻ SV /
+                            định vị GPS trong chuyến theo{" "}
+                            <Link
+                              href="/legal"
+                              target="_blank"
+                              className="font-bold text-brand underline"
+                            >
+                              Quy chế Pháp lý &amp; Nghị định 13/2023/NĐ-CP
+                            </Link>
+                            .
+                          </>
+                        ) : (
+                          <>
+                            Cửa hàng cam kết <b>không gửi hàng cấm</b> theo Luật Bưu chính 2010, chịu
+                            trách nhiệm pháp lý về nội dung kiện hàng đã dán tem VOID, đóng gói gọn ≤
+                            2,0 kg và đồng ý{" "}
+                            <Link
+                              href="/legal"
+                              target="_blank"
+                              className="font-bold text-brand underline"
+                            >
+                              Quy chế Ký quỹ 0đ COD &amp; Bảo vệ Dữ liệu UniWay
+                            </Link>
+                            .
+                          </>
+                        )}
+                      </span>
+                    </label>
 
                     <Button type="submit" size="lg" disabled={loading} className="w-full">
                       {loading ? "Đang khởi tạo tài khoản..." : "Hoàn tất đăng ký"}

@@ -10,6 +10,7 @@ export type MerchantWebhookEvent =
   | "order.relay_handoff"
   | "order.dropped_off"
   | "order.completed"
+  | "order.cancelled"
   | "order.return_created"
   | "webhook.test";
 
