@@ -39,6 +39,18 @@ export async function POST(request: Request, { params }: { params: { id: string 
       typeof body?.legId === "string" && body.legId.trim() ? body.legId.trim() : undefined;
 
     const result = await prisma.$transaction(async (tx) => {
+      // Serialize concurrent claims by this courier before checking their remaining capacity.
+      const available = await tx.user.updateMany({
+        where: {
+          id: user.id,
+          isAvailable: true,
+          studentIdVerified: true,
+          verificationStatus: "VERIFIED",
+        },
+        data: { isAvailable: true },
+      });
+      if (!available.count)
+        throw new HttpError(409, "Hãy bật nhận đơn trên tài khoản đã xác minh.");
       // 1. Smart Bundling Guardrail: count all currently active trips & total weight <= 2.0 kg
       const [activeSingleOrders, activeLegs] = await Promise.all([
         tx.order.findMany({
@@ -61,7 +73,7 @@ export async function POST(request: Request, { params }: { params: { id: string 
             status: { in: ["MATCHED", "PICKED_UP", "IN_TRANSIT", "REROUTING_FALLBACK"] },
           },
           include: {
-            order: { select: { id: true, weightKg: true, trackingCode: true } },
+            order: { select: { id: true, weightKg: true, trackingCode: true, serviceTier: true } },
           },
         }),
       ]);
@@ -98,9 +110,9 @@ export async function POST(request: Request, { params }: { params: { id: string 
       }
 
       // 1.25. DIRECT_EXPRESS Exclusive 1-to-1 Lock (Xanh SM pattern)
-      const hasActiveDirectExpress = activeSingleOrders.some(
-        (o) => o.serviceTier === "DIRECT_EXPRESS",
-      );
+      const hasActiveDirectExpress =
+        activeSingleOrders.some((o) => o.serviceTier === "DIRECT_EXPRESS") ||
+        activeLegs.some((leg) => leg.order.serviceTier === "DIRECT_EXPRESS");
       if (hasActiveDirectExpress) {
         throw new HttpError(
           409,

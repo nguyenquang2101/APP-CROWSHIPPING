@@ -3,6 +3,9 @@ export function studentOrder<T extends object>(order: T, active = false) {
   const hidden = new Set([
     "recipientOtp",
     "recipientPickupToken",
+    // The masked phone still contains the digits used for recipient verification.
+    "recipientPhone",
+    "recipientPhoneMasked",
     "recipientPhoneLast4",
     "proxyOtp",
     "externalPickupCode",

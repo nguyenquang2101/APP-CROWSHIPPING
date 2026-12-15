@@ -60,11 +60,11 @@ export async function GET(
 
   const rawMessages = await prisma.orderMessage.findMany({
     where: { orderId: params.id },
-    orderBy: { createdAt: "asc" },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: 60,
   });
 
-  const messages = rawMessages.map((m) => ({
+  const messages = rawMessages.reverse().map((m) => ({
     ...m,
     content: scrubMessageContent(m.content, access.privacyScrubbed),
   }));

@@ -1,4 +1,8 @@
 "use client";
+import { PickupFinder, distanceText } from "./PickupFinder";
+import type { PickupOrigin } from "./usePickupOrigin";
+import type { MapLocker } from "@/components/map/HanoiTransitMap";
+import { haversineMeters } from "@/lib/gps";
 import { TransitPulse } from "./TransitPulse";
 
 import React, { useMemo, useState } from "react";
@@ -29,7 +33,18 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 
+function searchable(value: string) {
+  return value
+    .normalize("NFD")
+    .toLowerCase()
+    .replace(/đ/g, "d")
+    .replace(/[\u0300-\u036f\s-]/g, "");
+}
+
 interface OrderFeedTabProps {
+  origin: PickupOrigin;
+  lockers: MapLocker[];
+  onRefresh: () => Promise<void>;
   orders: StudentOrderItem[];
   isAvailable: boolean;
   bundling?: BundlingSummary;
@@ -50,6 +65,9 @@ function getTransitLine(order: StudentOrderItem) {
 }
 
 export function OrderFeedTab({
+  origin,
+  lockers,
+  onRefresh,
   orders,
   isAvailable,
   bundling,
@@ -61,7 +79,18 @@ export function OrderFeedTab({
   const tierSpec = getTrustTierSpec(trustSummary?.trustTier);
   const [filter, setFilter] = useState<FeedFilter>("ALL");
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
-  const [detailOrder, setDetailOrder] = useState<StudentOrderItem | null>(null);
+  const [detailKey, setDetailKey] = useState<string | null>(null);
+  const [acceptError, setAcceptError] = useState("");
+  const [query, setQuery] = useState("");
+  const [eligible, setEligible] = useState(false);
+  const [sort, setSort] = useState("auto");
+  const [selectedId, select] = useState<string | null>(null);
+  const itemKey = (o: StudentOrderItem) => o.legId ?? o.id;
+  const detailOrder = orders.find((o) => itemKey(o) === detailKey);
+  function setDetailOrder(order: StudentOrderItem | null) {
+    setAcceptError("");
+    setDetailKey(order ? itemKey(order) : null);
+  }
   React.useEffect(() => {
     const url = new URL(window.location.href);
     const id = url.searchParams.get("order");
@@ -79,14 +108,12 @@ export function OrderFeedTab({
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [hiddenKeys, setHiddenKeys] = useState<string[]>([]);
 
-  const itemKey = (o: StudentOrderItem) => (o.legId ? `${o.id}-${o.legId}` : o.id);
-
   const visibleOrders = useMemo(
     () => orders.filter((o) => !hiddenKeys.includes(itemKey(o))),
     [orders, hiddenKeys],
   );
 
-  const filtered = useMemo(() => {
+  const routeOrders = useMemo(() => {
     return visibleOrders.filter((o) => {
       if (filter === "BEST") return (o.matchScore ?? 0) >= 85;
       if (filter === "METRO_2A")
@@ -101,6 +128,8 @@ export function OrderFeedTab({
 
   async function handleAccept(order: StudentOrderItem) {
     const key = itemKey(order);
+    if (busyKey) return;
+    setAcceptError("");
     setBusyKey(key);
     try {
       const res = await fetch(`/api/student/orders/${order.id}/accept`, {
@@ -113,8 +142,11 @@ export function OrderFeedTab({
         setDetailOrder(null);
         onAccepted(data.order, data.message);
       } else {
-        alert(data.error || "Không thể nhận đơn");
+        setAcceptError(data.error || "Không thể nhận đơn");
+        if (res.status === 409) await onRefresh();
       }
+    } catch {
+      setAcceptError("Mất kết nối. Kiểm tra mục Đang giao trước khi thử lại.");
     } finally {
       setBusyKey(null);
     }
@@ -153,8 +185,38 @@ export function OrderFeedTab({
     return null;
   }
 
+  const practice = orders.some((o) => o.id === PRACTICE_ORDER_ID);
+  const point = origin.point;
+  const distance = (o: StudentOrderItem) =>
+    point ? haversineMeters(point.lat, point.lng, o.pickupLocker.lat, o.pickupLocker.lng) : 0;
+  const term = searchable(query);
+  const matches = routeOrders
+    .filter((o) => {
+      if (eligible && unavailableReason(o)) return false;
+      if (point && distance(o) > origin.radius) return false;
+      return (
+        !term ||
+        [
+          o.trackingCode,
+          o.pickupLocker.code,
+          o.pickupLocker.shortName,
+          o.dropoffLocker.code,
+          o.dropoffLocker.shortName,
+        ].some((v) => searchable(v).includes(term))
+      );
+    })
+    .sort((a, b) => {
+      if (sort === "reward") return b.rewardVnd - a.rewardVnd;
+      if (sort === "time") return a.extraTimeMin - b.extraTimeMin;
+      if (sort === "auto" && point) return distance(a) - distance(b);
+      return 0;
+    });
+  const selectedLocker = matches.some((o) => o.pickupLockerId === selectedId) ? selectedId : null;
+  const filtered = practice
+    ? orders
+    : matches.filter((o) => !selectedLocker || o.pickupLockerId === selectedLocker);
   const filterOptions: { id: FeedFilter; label: string }[] = [
-    { id: "ALL", label: `Tất cả (${visibleOrders.length})` },
+    { id: "ALL", label: "Mọi tuyến" },
     { id: "BEST", label: "Khớp tuyến ≥ 85%" },
     { id: "METRO_2A", label: "Metro 2A" },
     { id: "METRO_3", label: "Metro 3" },
@@ -179,6 +241,30 @@ export function OrderFeedTab({
 
   return (
     <div className="min-w-0 w-full space-y-4">
+      {!practice && (
+        <PickupFinder
+          origin={origin}
+          lockers={lockers.filter((l) => l.status === "ACTIVE")}
+          orders={matches}
+          selectedId={selectedLocker}
+          select={select}
+          query={query}
+          search={(v) => {
+            setQuery(v);
+            select(null);
+          }}
+          eligible={eligible}
+          toggleEligible={() => {
+            setEligible(!eligible);
+            select(null);
+          }}
+          sort={sort}
+          setSort={setSort}
+          onRefresh={onRefresh}
+          onOpen={setDetailOrder}
+          distance={distance}
+        />
+      )}
       {/* Compact Filter Bar + Mobile Filter Sheet Trigger */}
       <div className="flex min-w-0 w-full items-center justify-between gap-2">
         <div
@@ -197,7 +283,11 @@ export function OrderFeedTab({
             <button
               key={item.id}
               type="button"
-              onClick={() => setFilter(item.id)}
+              aria-pressed={filter === item.id}
+              onClick={() => {
+                setFilter(item.id);
+                select(null);
+              }}
               className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap border ${
                 filter === item.id
                   ? "bg-brand text-white border-brand shadow-sm"
@@ -225,10 +315,16 @@ export function OrderFeedTab({
         <EmptyState
           icon={Package}
           title="Chưa có đơn phù hợp"
-          description="Thử xem tất cả đơn hoặc cập nhật lịch đi học."
+          description={
+            point ? "Thử tăng bán kính hoặc chọn trạm khác." : "Thử mã đơn khác hoặc bỏ bộ lọc."
+          }
           actionLabel="Xem tất cả"
           onAction={() => {
             setFilter("ALL");
+            select(null);
+            setQuery("");
+            setEligible(false);
+            origin.select();
             setHiddenKeys([]);
           }}
         />
@@ -267,10 +363,6 @@ export function OrderFeedTab({
                         <span className="rounded-full bg-[#ECFDF5] text-[#065F46] border border-[#BEF264] px-2 py-0.5 text-[11px] font-bold">
                           Gợi ý Tân thủ
                         </span>
-                      ) : idx === 0 ? (
-                        <span className="rounded-full bg-[#ECFDF5] text-[#065F46] border border-emerald-200 px-2 py-0.5 text-[11px] font-bold">
-                          Gợi ý Tân thủ
-                        </span>
                       ) : isTopMatch ? (
                         <span className="rounded-full bg-sun-soft text-amber-900 border border-amber-200/80 px-2 py-0.5 text-[11px] font-bold">
                           Khớp {order.matchScore}%
@@ -282,6 +374,12 @@ export function OrderFeedTab({
                     </strong>
                   </div>
 
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-xs font-semibold">
+                    <span className="font-mono text-muted-foreground">{order.trackingCode}</span>
+                    {point && !isPractice && (
+                      <span className="text-brand">{distanceText(distance(order))}</span>
+                    )}
+                  </div>
                   {/* Boarding-pass style route stops */}
                   <div className="rounded-xl bg-background/80 border border-border/70 px-3.5 py-3 flex-1 space-y-1">
                     <div className="uw-stops text-[15px] font-semibold text-foreground">
@@ -321,6 +419,11 @@ export function OrderFeedTab({
                   </div>
 
                   <ActionButton
+                    aria-label={
+                      isPractice
+                        ? undefined
+                        : (reason ? "Xem điều kiện nhận " : "Xem & nhận đơn ") + order.trackingCode
+                    }
                     data-tour={idx === 0 ? "student-accept-order-btn" : undefined}
                     onClick={() => {
                       if (isPractice && onPracticeAccept) {
@@ -363,6 +466,7 @@ export function OrderFeedTab({
               type="button"
               onClick={() => {
                 setFilter(opt.id);
+                select(null);
                 setFilterSheetOpen(false);
               }}
               className={`w-full text-left px-4 py-3.5 rounded-xl border text-sm font-bold flex items-center justify-between ${
@@ -380,14 +484,38 @@ export function OrderFeedTab({
 
       {/* Order Detail Bottom Sheet (< 768px) / Modal (>= 768px) */}
       <ResponsiveSheet
-        open={Boolean(detailOrder)}
+        open={Boolean(detailKey)}
         onClose={() => setDetailOrder(null)}
         title={`Chi tiết đơn · ${detailOrder?.trackingCode ?? ""}`}
         subtitle={detailOrder?.recommendedLine}
       >
+        {!detailOrder && detailKey && (
+          <p role="status">Đơn vừa rời bảng tin. Hãy kiểm tra mục Đang giao hoặc chọn đơn khác.</p>
+        )}
         {detailOrder && (
           <div className="space-y-4 text-xs">
-            <TransitPulse key={detailOrder.id} order={detailOrder} />
+            <div className="rounded-xl border bg-background p-3 text-sm">
+              <p className="font-semibold">Điểm lấy · {detailOrder.pickupLocker.shortName}</p>
+              <p className="mt-1 text-muted-foreground">{detailOrder.pickupLocker.address}</p>
+              {point && (
+                <p className="mt-1 text-brand">
+                  {distanceText(distance(detailOrder))} · Khoảng cách thẳng
+                </p>
+              )}
+              <a
+                className="mt-1 inline-flex min-h-11 items-center font-semibold text-brand underline"
+                target="_blank"
+                rel="noopener noreferrer"
+                href={
+                  "https://www.google.com/maps/dir/?api=1&travelmode=walking&destination=" +
+                  detailOrder.pickupLocker.lat +
+                  "," +
+                  detailOrder.pickupLocker.lng
+                }
+              >
+                Chỉ đường đi bộ đến điểm lấy
+              </a>
+            </div>
             <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-2">
               <div className="flex items-center justify-between font-bold text-sm text-slate-900">
                 <span>
@@ -426,7 +554,7 @@ export function OrderFeedTab({
               <div className="rounded-xl border border-slate-200 p-3">
                 <p className="text-xs text-muted-foreground">Kích cỡ &amp; Trọng lượng</p>
                 <p className="font-bold text-slate-900 mt-0.5">
-                  {detailOrder.weightKg} kg · {detailOrder.sizeCm}
+                  {detailOrder.weightKg.toLocaleString("vi-VN")} kg · {detailOrder.sizeCm}
                 </p>
               </div>
               <div className="rounded-xl border border-slate-200 p-3">
@@ -454,35 +582,41 @@ export function OrderFeedTab({
                 </Badge>
               </div>
               <div className="space-y-1 text-xs bg-white/85 rounded-lg p-2.5 border border-emerald-200/70">
-                <div className="flex justify-between text-muted-foreground">
-                  <span>Tổng phí cửa hàng trả</span>
-                  <span className="font-bold text-foreground">
-                    {formatVnd(detailOrder.merchantFeeVnd ?? detailOrder.rewardVnd + 7000)}
-                  </span>
-                </div>
-                <div className="flex justify-between text-muted-foreground">
-                  <span>Phí tủ hoặc quầy ký gửi</span>
-                  <span className="font-semibold text-foreground">
-                    {formatVnd(
-                      detailOrder.lockerFeeVnd ?? detailOrder.pickupLocker.slotFeeVnd ?? 0,
-                    )}
-                  </span>
-                </div>
-                <div className="flex justify-between text-muted-foreground">
-                  <span>Phí bảo vệ &amp; nền tảng</span>
-                  <span className="font-semibold text-foreground">
-                    {formatVnd(
-                      Math.max(
-                        0,
-                        (detailOrder.merchantFeeVnd ?? detailOrder.rewardVnd + 7000) -
-                          detailOrder.rewardVnd -
-                          (detailOrder.lockerFeeVnd ?? detailOrder.pickupLocker.slotFeeVnd ?? 0),
-                      ),
-                    )}
-                  </span>
-                </div>
+                {!detailOrder.isRelay && detailOrder.merchantFeeVnd != null && (
+                  <>
+                    <div className="flex justify-between text-muted-foreground">
+                      <span>Tổng phí cửa hàng trả</span>
+                      <span className="font-bold text-foreground">
+                        {formatVnd(detailOrder.merchantFeeVnd)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-muted-foreground">
+                      <span>Phí tủ hoặc quầy ký gửi</span>
+                      <span className="font-semibold text-foreground">
+                        {formatVnd(
+                          detailOrder.lockerFeeVnd ?? detailOrder.pickupLocker.slotFeeVnd ?? 0,
+                        )}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-muted-foreground">
+                      <span>Phí bảo vệ &amp; nền tảng</span>
+                      <span className="font-semibold text-foreground">
+                        {formatVnd(
+                          Math.max(
+                            0,
+                            detailOrder.merchantFeeVnd -
+                              detailOrder.rewardVnd -
+                              (detailOrder.lockerFeeVnd ??
+                                detailOrder.pickupLocker.slotFeeVnd ??
+                                0),
+                          ),
+                        )}
+                      </span>
+                    </div>
+                  </>
+                )}
                 <div className="flex justify-between border-t border-emerald-200 pt-1.5 text-sm font-extrabold text-brand">
-                  <span>Thực nhận vào ví của bạn</span>
+                  <span>{detailOrder.isRelay ? "Tiền công chặng này" : "Tiền công của bạn"}</span>
                   <span>+{formatVnd(detailOrder.rewardVnd)}</span>
                 </div>
               </div>
@@ -492,20 +626,28 @@ export function OrderFeedTab({
               </p>
             </div>
 
-            {unavailableReason(detailOrder) && (
-              <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
-                {unavailableReason(detailOrder)}
-              </p>
-            )}
-            <Button
-              type="button"
-              disabled={busyKey !== null || !!unavailableReason(detailOrder)}
-              onClick={() => void handleAccept(detailOrder)}
-              className="w-full min-h-[48px] text-sm font-extrabold rounded-xl"
-            >
-              <CheckCircle2 className="h-4 w-4" />
-              {busyKey ? "Đang nhận…" : "Nhận đơn · +" + formatVnd(detailOrder.rewardVnd)}
-            </Button>
+            <TransitPulse key={detailOrder.id} order={detailOrder} />
+            <div className="sticky -bottom-4 z-10 -mx-1 space-y-2 border-t bg-white px-1 py-3 sm:-bottom-6">
+              {acceptError && (
+                <p role="alert" className="text-sm text-red-700">
+                  {acceptError}
+                </p>
+              )}
+              {unavailableReason(detailOrder) && (
+                <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+                  {unavailableReason(detailOrder)}
+                </p>
+              )}
+              <Button
+                type="button"
+                disabled={busyKey !== null || !!unavailableReason(detailOrder)}
+                onClick={() => void handleAccept(detailOrder)}
+                className="w-full min-h-[48px] text-sm font-extrabold rounded-xl"
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                {busyKey ? "Đang nhận…" : "Nhận đơn · +" + formatVnd(detailOrder.rewardVnd)}
+              </Button>
+            </div>
             <Button
               variant="ghost"
               className="w-full"

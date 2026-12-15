@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { fromRecipient } from "@/lib/delivery-chat";
 import {
   Bell,
   CheckCheck,
@@ -107,6 +108,10 @@ export function NotificationBell({ userKey }: { userKey: string }) {
       const code = item?.order?.trackingCode;
       if (code) {
         setOpen(false);
+        if (item.type === fromRecipient && item.orderId) {
+          location.assign("/student?chat=" + encodeURIComponent(item.orderId));
+          return;
+        }
         location.assign(
           item.type === "ROUTE_MATCH"
             ? "/student?order=" +

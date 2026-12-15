@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireRole } from "@/lib/auth";
+import { fromRecipient, fromStudent } from "@/lib/delivery-chat";
 
 export const dynamic = "force-dynamic";
 
@@ -47,17 +48,22 @@ export async function GET() {
     }
     const [notifications, unreadCount] = await Promise.all([
       prisma.notification.findMany({
-        where: { userId: user.id },
+        where: { userId: user.id, type: { not: fromStudent } },
         orderBy: { createdAt: "desc" },
         include: { order: { select: { trackingCode: true } } },
         take: 25,
       }),
       prisma.notification.count({
-        where: { userId: user.id, isRead: false },
+        where: { userId: user.id, type: { not: fromStudent }, isRead: false },
       }),
     ]);
 
-    return NextResponse.json({ notifications, unreadCount });
+    return NextResponse.json({
+      notifications: notifications.map((n) =>
+        n.type === fromRecipient ? { ...n, message: "Mở cuộc trò chuyện trong chuyến giao." } : n,
+      ),
+      unreadCount,
+    });
   } catch {
     return NextResponse.json({ error: "Chưa tải được thông báo." }, { status: 503 });
   }
@@ -81,18 +87,18 @@ export async function PATCH(request: Request) {
   try {
     if (parsed.data.markAll) {
       await prisma.notification.updateMany({
-        where: { userId: user.id, isRead: false },
+        where: { userId: user.id, type: { not: fromStudent }, isRead: false },
         data: { isRead: true },
       });
     } else if (parsed.data.id) {
       await prisma.notification.updateMany({
-        where: { id: parsed.data.id, userId: user.id },
+        where: { id: parsed.data.id, userId: user.id, type: { not: fromStudent } },
         data: { isRead: true },
       });
     }
 
     const unreadCount = await prisma.notification.count({
-      where: { userId: user.id, isRead: false },
+      where: { userId: user.id, type: { not: fromStudent }, isRead: false },
     });
 
     return NextResponse.json({ ok: true, unreadCount });

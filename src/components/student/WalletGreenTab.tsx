@@ -1,4 +1,6 @@
 "use client";
+import { IncomeCalculator } from "./IncomeCalculator";
+import { IncomeReport } from "./IncomeReport";
 import { GreenCommunity, Achievement } from "./GreenCommunity";
 
 import { AnimatedNumber, SpringProgressBar } from "@/components/motion/MotionPrimitives";
@@ -31,7 +33,7 @@ interface WalletGreenTabProps {
 
 export function WalletGreenTab({ data, onWithdrawSuccess }: WalletGreenTabProps) {
   const { user, monthlyPass, transactions, referralSummary, completedOrders } = data;
-  const [community, selectCommunity] = useState(false);
+  const [section, setSection] = useState(0);
   const [copiedRef, setCopiedRef] = useState<"code" | "link" | null>(null);
 
   function copyReferral(mode: "code" | "link") {
@@ -79,20 +81,22 @@ export function WalletGreenTab({ data, onWithdrawSuccess }: WalletGreenTabProps)
   return (
     <div className="space-y-5">
       <nav aria-label="Ví và cộng đồng" className="flex gap-1 rounded-xl bg-slate-100 p-1">
-        {["Ví của tôi", "Cộng đồng Xanh"].map((t, i) => (
+        {["Ví của tôi", "Thu nhập", "Cộng đồng Xanh"].map((t, i) => (
           <button
             key={t}
             type="button"
-            aria-pressed={community === !!i}
-            onClick={() => selectCommunity(!!i)}
+            aria-pressed={section === i}
+            onClick={() => setSection(i)}
             className="min-h-11 flex-1 rounded-lg text-sm font-semibold aria-pressed:bg-white aria-pressed:text-brand aria-pressed:shadow-sm"
           >
             {t}
           </button>
         ))}
       </nav>
-      <Achievement data={data} />
-      {community ? (
+      {section !== 1 && <Achievement data={data} />}
+      {section === 1 ? (
+        <IncomeReport pending={data.trustSummary?.pendingBalance ?? user.pendingBalance ?? 0} />
+      ) : section === 2 ? (
         <GreenCommunity data={data} />
       ) : (
         <>
@@ -329,7 +333,7 @@ export function WalletGreenTab({ data, onWithdrawSuccess }: WalletGreenTabProps)
                         )}
                       </div>
                       <p className="text-xs text-muted-foreground">
-                        Khách: {ord.recipientName} · SĐT: {ord.recipientPhoneMasked}
+                        Người nhận · {ord.recipientName}
                       </p>
                     </div>
                     <span className="font-extrabold text-brand">+{formatVnd(ord.rewardVnd)}</span>
@@ -339,6 +343,7 @@ export function WalletGreenTab({ data, onWithdrawSuccess }: WalletGreenTabProps)
             </Card>
           )}
 
+          <IncomeCalculator campus={user.campusArea} />
           {/* Wallet Transactions Ledger */}
           <Card>
             <CardHeader className="pb-3">

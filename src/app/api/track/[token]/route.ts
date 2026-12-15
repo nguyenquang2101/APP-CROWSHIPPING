@@ -1,6 +1,14 @@
 export const runtime = "nodejs";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { fromStudent } from "@/lib/delivery-chat";
+import { deliveryMailbox } from "@/lib/delivery-mailbox";
+import {
+  checkKioskRateLimit,
+  getClientIp,
+  recordKioskFailure,
+  resetKioskFailures,
+} from "@/lib/rate-limit";
 import { getCurrentUser } from "@/lib/auth";
 import { buildStationRoute, PICKUP_DEADLINE_HOURS } from "@/lib/tracking";
 import { decryptAccessCode } from "@/lib/lockers/vault";
@@ -109,6 +117,24 @@ export async function GET(request: Request, { params }: { params: { token: strin
       currentUser?.role === "ADMIN" ||
       (currentUser?.role === "MERCHANT" && currentUser.id === order.merchantId);
 
+    if (last4Param.length === 4 && !matchedBySecretToken && !isOwnerOrAdmin) {
+      const key = "track:" + order.id;
+      const ip = getClientIp(request);
+      const limit = checkKioskRateLimit(key, ip);
+      if (!limit.allowed) {
+        return NextResponse.json(
+          {
+            error:
+              "Bạn nhập sai nhiều lần. Hãy thử lại sau " +
+              Math.ceil(limit.retryAfterSeconds / 60) +
+              " phút.",
+          },
+          { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds) } },
+        );
+      }
+      if (verifiedByPhoneLast4) resetKioskFailures(key, ip);
+      else recordKioskFailure(key, ip);
+    }
     const isVerifiedRecipient = matchedBySecretToken || verifiedByPhoneLast4 || isOwnerOrAdmin;
     const phoneVerificationFailed = last4Param.length === 4 && !verifiedByPhoneLast4;
 
@@ -142,6 +168,12 @@ export async function GET(request: Request, { params }: { params: { token: strin
 
     const hideRawStudentGps = !showPosition;
     const privacyScrubbed = isOrderPrivacyScrubbed(order);
+    const mailbox = matchedBySecretToken || verifiedByPhoneLast4 ? deliveryMailbox(order) : null;
+    const unreadChatCount = mailbox
+      ? await prisma.notification.count({
+          where: { ...mailbox.scope, type: fromStudent, isRead: false },
+        })
+      : 0;
 
     // Strip any accidental OTP digits from audit log notes before exposing publicly
     const safeAuditLogs = order.lockerAuditLogs.map((log) => ({
@@ -170,6 +202,8 @@ export async function GET(request: Request, { params }: { params: { token: strin
         trackingCode: order.trackingCode,
         // NEVER leak the secret mutation token to an unverified caller opening via public trackingCode!
         recipientPickupToken: isVerifiedRecipient ? order.recipientPickupToken : null,
+        canChatWithCourier: Boolean(mailbox),
+        unreadChatCount,
         itemTitle: order.itemTitle,
         weightKg: order.weightKg,
         sizeCm: order.sizeCm,

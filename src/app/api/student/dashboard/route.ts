@@ -12,7 +12,6 @@ import { buildStationRoute } from "@/lib/tracking";
 import { decryptAccessCode } from "@/lib/lockers/vault";
 import {
   isOrderPrivacyScrubbed,
-  scrubContactForStudent,
   REFERRAL_BONUS_VND,
   MAX_SAVED_STUDENT_ROUTES,
 } from "@/lib/global-playbook";
@@ -479,10 +478,6 @@ export async function GET() {
           recipientName: privacyScrubbed
             ? `${order.recipientName.split(" ")[0]} ***`
             : order.recipientName,
-          recipientPhoneMasked: scrubContactForStudent(order.recipientPhoneMasked, privacyScrubbed),
-          recipientOtp: privacyScrubbed ? "******" : order.recipientOtp,
-          otpPickup: privacyScrubbed ? "******" : order.otpPickup,
-          otpDropoff: privacyScrubbed ? "******" : order.otpDropoff,
         };
       },
     );
@@ -499,8 +494,6 @@ export async function GET() {
       feedOrders: feedOrders.map((o) => ({
         ...studentOrder(o),
         recipientName: "Khách nhận",
-        recipientPhoneMasked: "*******",
-        recipientPhone: undefined,
       })),
       activeOrders: activeOrders.map((o) => studentOrder(o, true)),
       completedOrders: sanitizedCompletedOrders.map((o) => studentOrder(o)),

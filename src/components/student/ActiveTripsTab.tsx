@@ -58,6 +58,8 @@ interface ActiveTripsTabProps {
   bundling?: BundlingSummary;
   isOffline?: boolean;
   onRefresh: () => Promise<void>;
+  incomingChat?: string;
+  onChatOpened?: () => void;
   onWarmGlow: (payload: WarmGlowPayload) => void;
   onOpenIncident: (order: StudentOrderItem) => void;
   onPracticeAdvance?: (nextStatus: "PICKED_UP" | "IN_TRANSIT" | "COMPLETED") => void;
@@ -67,6 +69,8 @@ export function ActiveTripsTab({
   orders,
   initialOrderId,
   allowDemoPhotos = false,
+  incomingChat,
+  onChatOpened,
   bundling,
   isOffline = false,
   onRefresh,
@@ -92,6 +96,14 @@ export function ActiveTripsTab({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [qrOrder, setQrOrder] = useState<StudentOrderItem | null>(null);
   const [chatOrder, setChatOrder] = useState<StudentOrderItem | null>(null);
+  const [recipientChat, setRecipientChat] = useState(false);
+  useEffect(() => {
+    const incoming = incomingChat && orders.find((order) => order.id === incomingChat);
+    if (!incoming) return;
+    setRecipientChat(true);
+    setChatOrder(incoming);
+    onChatOpened?.();
+  }, [incomingChat, orders, onChatOpened]);
 
   // Mốc 2 Reject at Pickup sheet state (0 penalty)
   const [rejectOrder, setRejectOrder] = useState<StudentOrderItem | null>(null);
@@ -728,6 +740,49 @@ export function ActiveTripsTab({
 
         {/* SINGLE NEXT ACTION PANEL (Focus Mode) */}
         <CardContent className="p-4 sm:p-5 space-y-4">
+          {!isPractice && (
+            <div className="grid grid-cols-2 gap-2">
+              <Button
+                variant="outline"
+                className="px-2 text-xs text-brand"
+                disabled={isOffline}
+                onClick={() => {
+                  setRecipientChat(true);
+                  setChatOrder(focusedOrder);
+                }}
+              >
+                <MessageSquare size={16} />
+                Nhắn người nhận
+              </Button>
+              <Button
+                variant="outline"
+                className="px-2 text-xs"
+                disabled={isOffline}
+                onClick={() => {
+                  setRecipientChat(false);
+                  setChatOrder(focusedOrder);
+                }}
+              >
+                <MessageSquare size={16} />
+                Nhắn cửa hàng
+              </Button>
+              <Button asChild variant="secondary" size="sm" className="col-span-2 text-brand-hover">
+                <a
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  href={
+                    "https://www.google.com/maps/dir/?api=1&travelmode=walking&destination=" +
+                    activeLocker.lat +
+                    "," +
+                    activeLocker.lng
+                  }
+                >
+                  <Compass size={16} />
+                  Chỉ đường đến {activeLocker.shortName}
+                </a>
+              </Button>
+            </div>
+          )}
           <StepTransition step={tripKey + "-" + step}>
             {step === 1 && (
               <div className="rounded-2xl border-2 border-emerald-200 bg-brand-soft p-4 space-y-3">
@@ -1294,8 +1349,11 @@ export function ActiveTripsTab({
             <Button
               type="button"
               variant="outline"
-              disabled={isOffline}
-              onClick={() => setChatOrder(focusedOrder)}
+              disabled={isOffline || isPractice}
+              onClick={() => {
+                setRecipientChat(true);
+                setChatOrder(focusedOrder);
+              }}
               className="min-h-[44px] text-xs font-bold rounded-xl"
             >
               <MessageSquare className="h-4 w-4 text-blue-600" />
@@ -1372,10 +1430,23 @@ export function ActiveTripsTab({
       <ResponsiveSheet
         open={Boolean(chatOrder)}
         onClose={() => setChatOrder(null)}
-        title={`Chat ẩn danh · ${chatOrder?.trackingCode ?? ""}`}
-        subtitle="Nhắn với cửa hàng hoặc bộ phận hỗ trợ. Số điện thoại được ẩn."
+        title={
+          (recipientChat ? "Người nhận" : "Cửa hàng") + " · " + (chatOrder?.trackingCode ?? "")
+        }
+        subtitle={
+          recipientChat
+            ? "Trao đổi với khách trong chặng đang giao."
+            : "Kênh nội bộ có điều phối hỗ trợ."
+        }
       >
-        {chatOrder && <OrderChatBox orderId={chatOrder.id} currentRole="STUDENT" />}
+        {chatOrder && (
+          <OrderChatBox
+            key={chatOrder.id + String(recipientChat)}
+            orderId={chatOrder.id}
+            currentRole="STUDENT"
+            delivery={recipientChat}
+          />
+        )}
       </ResponsiveSheet>
 
       {/* Mốc 2 Reject at Pickup Bottom Sheet (0 Penalty) */}

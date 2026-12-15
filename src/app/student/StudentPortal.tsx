@@ -1,5 +1,5 @@
 "use client";
-import { IncomeCalculator } from "@/components/student/IncomeCalculator";
+import { usePickupOrigin } from "@/components/student/usePickupOrigin";
 import { PulseProvider } from "@/components/student/TransitPulse";
 import { RetryLoad } from "@/components/ui/RetryLoad";
 
@@ -84,6 +84,10 @@ export default function StudentPortal({
   const [activeTab, setActiveTab] = useState<TabId>("feed");
   const [toast, setToast] = useState<string | null>(null);
   const [togglingAvail, setTogglingAvail] = useState(false);
+  const origin = usePickupOrigin(data?.user.isAvailable);
+  const loadVersion = React.useRef(0);
+  const [loadNotice, setLoadNotice] = useState("");
+  const [incomingChat, setIncomingChat] = useState<string>();
   const [savingPref, setSavingPref] = useState(false);
   const [savingShift, setSavingShift] = useState(false);
 
@@ -134,11 +138,13 @@ export default function StudentPortal({
   }, []);
 
   const loadData = useCallback(async () => {
+    const version = ++loadVersion.current;
     try {
       const [dashRes, lockerRes] = await Promise.all([
         fetch("/api/student/dashboard", { cache: "no-store" }),
         fetch("/api/lockers", { cache: "no-store" }),
       ]);
+      if (version !== loadVersion.current) return;
       if (dashRes.status === 401 || dashRes.status === 403) {
         setAuthError(true);
         setLoading(false);
@@ -146,6 +152,10 @@ export default function StudentPortal({
       }
       const dashJson = await dashRes.json();
       const lockerJson = await lockerRes.json();
+      if (version !== loadVersion.current) return;
+      setLoadNotice(
+        dashRes.ok && lockerRes.ok ? "" : "Chưa cập nhật được dữ liệu. Hãy thử tải lại.",
+      );
       if (dashRes.ok) {
         setAuthError(false);
         setIsOffline(false);
@@ -167,6 +177,7 @@ export default function StudentPortal({
       }
     } catch {
       // Network offline fallback: hydrate cached active trips so QR/OTP remain usable
+      if (version !== loadVersion.current) return;
       setIsOffline(true);
       const cached = loadOfflineActiveTripsSync();
       if (cached) {
@@ -181,6 +192,46 @@ export default function StudentPortal({
   useEffect(() => {
     if (initialAccess) void loadData();
   }, [initialAccess, loadData]);
+
+  useEffect(() => {
+    if (!data) return;
+    const url = new URL(window.location.href);
+    const id = url.searchParams.get("chat");
+    if (!id) return;
+    url.searchParams.delete("chat");
+    history.replaceState(history.state, "", url.toString());
+    if (data.activeOrders.some((order) => order.id === id)) {
+      setAcceptedId(id);
+      setIncomingChat(id);
+      setActiveTab("trips");
+    } else {
+      setLoadNotice("Cuộc trò chuyện đã kết thúc hoặc đơn đã chuyển chặng.");
+    }
+  }, [data]);
+
+  useEffect(() => {
+    if (
+      !data?.user.isAvailable ||
+      activeTab !== "feed" ||
+      practiceStage ||
+      togglingAvail ||
+      isOffline ||
+      authError
+    )
+      return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void loadData();
+    }, 45000);
+    return () => window.clearInterval(timer);
+  }, [
+    data?.user.isAvailable,
+    activeTab,
+    practiceStage,
+    togglingAvail,
+    isOffline,
+    authError,
+    loadData,
+  ]);
 
   function showToast(msg: string) {
     setToast(msg);
@@ -208,6 +259,7 @@ export default function StudentPortal({
 
   async function handleToggleAvailability() {
     if (!data) return;
+    loadVersion.current++;
     setTogglingAvail(true);
     try {
       const res = await fetch("/api/student/availability", {
@@ -221,7 +273,12 @@ export default function StudentPortal({
           prev ? { ...prev, user: { ...prev.user, isAvailable: json.user.isAvailable } } : prev,
         );
         showToast(json.message);
-      }
+        if (json.user.isAvailable) {
+          await loadData();
+        }
+      } else setLoadNotice(json.error || "Chưa đổi được trạng thái nhận đơn.");
+    } catch {
+      setLoadNotice("Chưa đổi được trạng thái. Vui lòng kiểm tra kết nối.");
     } finally {
       setTogglingAvail(false);
     }
@@ -499,52 +556,58 @@ export default function StudentPortal({
           </button>
         </div>
 
-        {activeTab === "feed" && <IncomeCalculator campus={data.user.campusArea} />}
+        {loadNotice && (
+          <p role="alert" className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            {loadNotice}
+          </p>
+        )}
         {/* Visual Backpack Capacity + Shift Strip (One-Glance Mobile UX) */}
-        <div
-          data-tour="student-bundling-bar"
-          className="uw-card px-4 py-3 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-        >
-          <div className="flex-1 min-w-0 space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-foreground flex items-center gap-1.5">
-                <Scale className="h-3.5 w-3.5 text-brand" />
-                Tải trọng ba lô: {bundling.currentWeightKg.toLocaleString("vi-VN")} /{" "}
-                {bundling.maxWeightKg} kg
-              </span>
-              <span className="font-semibold text-brand tabular-nums">
-                {bundling.activeCount}/{bundling.maxCount} đơn
-              </span>
+        {activeTab !== "wallet" && (
+          <div
+            data-tour="student-bundling-bar"
+            className="uw-card px-4 py-3 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div className="flex-1 min-w-0 space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-foreground flex items-center gap-1.5">
+                  <Scale className="h-3.5 w-3.5 text-brand" />
+                  Tải trọng ba lô: {bundling.currentWeightKg.toLocaleString("vi-VN")} /{" "}
+                  {bundling.maxWeightKg} kg
+                </span>
+                <span className="font-semibold text-brand tabular-nums">
+                  {bundling.activeCount}/{bundling.maxCount} đơn
+                </span>
+              </div>
+              <SpringProgressBar
+                percent={weightPct}
+                heightClassName="h-2"
+                barClassName={weightPct >= 85 ? "bg-amber-500" : "bg-brand"}
+                trackClassName="bg-emerald-100/80"
+              />
             </div>
-            <SpringProgressBar
-              percent={weightPct}
-              heightClassName="h-2"
-              barClassName={weightPct >= 85 ? "bg-amber-500" : "bg-brand"}
-              trackClassName="bg-emerald-100/80"
-            />
-          </div>
 
-          <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
-            <span className="inline-flex items-center gap-1 rounded-full bg-sun-soft text-amber-900 border border-amber-200/80 px-2.5 py-1 text-[11px] font-semibold">
-              <Flame className="h-3 w-3 text-amber-600" />
-              Chuỗi {streakCount}/{streakTarget}
-            </span>
-            <button
-              type="button"
-              onClick={() => setPreferencesOpen(true)}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-border bg-background hover:bg-brand-soft hover:border-brand/30 hover:text-brand px-3 py-1.5 text-xs font-semibold text-foreground"
-            >
-              <SlidersHorizontal size={15} className="text-brand" />
-              <span>
-                {data.user.activeShiftLine
-                  ? data.user.activeShiftLine === "BUS"
-                    ? "Ca Xe buýt"
-                    : "Ca Metro " + data.user.activeShiftLine
-                  : "Tuyến ưu tiên"}
+            <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+              <span className="inline-flex items-center gap-1 rounded-full bg-sun-soft text-amber-900 border border-amber-200/80 px-2.5 py-1 text-[11px] font-semibold">
+                <Flame className="h-3 w-3 text-amber-600" />
+                Chuỗi {streakCount}/{streakTarget}
               </span>
-            </button>
+              <button
+                type="button"
+                onClick={() => setPreferencesOpen(true)}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-border bg-background hover:bg-brand-soft hover:border-brand/30 hover:text-brand px-3 py-1.5 text-xs font-semibold text-foreground"
+              >
+                <SlidersHorizontal size={15} className="text-brand" />
+                <span>
+                  {data.user.activeShiftLine
+                    ? data.user.activeShiftLine === "BUS"
+                      ? "Ca Xe buýt"
+                      : "Ca Metro " + data.user.activeShiftLine
+                    : "Tuyến ưu tiên"}
+                </span>
+              </button>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Offline Banner (shown whenever browser loses network) */}
         {isOffline && (
@@ -865,6 +928,9 @@ export default function StudentPortal({
             {activeTab === "feed" && (
               <OrderFeedTab
                 orders={displayFeedOrders}
+                origin={origin}
+                lockers={lockers}
+                onRefresh={loadData}
                 isAvailable={practiceStage !== null ? true : data.user.isAvailable}
                 bundling={bundling}
                 trustSummary={data.trustSummary}
@@ -890,6 +956,8 @@ export default function StudentPortal({
             {activeTab === "trips" && (
               <ActiveTripsTab
                 orders={displayActiveOrders}
+                incomingChat={incomingChat}
+                onChatOpened={() => setIncomingChat(undefined)}
                 initialOrderId={practiceStage ? PRACTICE_ORDER_ID : acceptedId}
                 allowDemoPhotos={allowDemoPhotos}
                 bundling={bundling}

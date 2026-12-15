@@ -8,6 +8,7 @@ import type { MapLocker } from "@/components/map/HanoiTransitMap";
 import { LiveShipmentMap, type LiveMapLockerNode } from "@/components/map/LiveShipmentMap";
 import { ChainOfCustodyTimeline, type CustodyOrderData } from "@/components/ChainOfCustodyTimeline";
 import { ResponsiveSheet } from "@/components/ResponsiveSheet";
+import { OrderChatBox } from "@/components/OrderChatBox";
 import {
   UniWayCopilotDrawer,
   type CopilotDraftIssue,
@@ -23,6 +24,7 @@ import { formatTimeAgoVi } from "@/lib/gps";
 import { getProviderMeta, getIntegrationModeMeta } from "@/lib/lockers/types";
 import {
   MapPin,
+  MessageSquare,
   ShieldCheck,
   CheckCircle2,
   LockOpen,
@@ -47,6 +49,8 @@ import {
 interface TrackOrder extends CustodyOrderData {
   id: string;
   recipientPickupToken: string | null;
+  canChatWithCourier: boolean;
+  unreadChatCount: number;
   itemTitle: string;
   weightKg: number;
   sizeCm: string;
@@ -134,11 +138,14 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [showDetails, setShowDetails] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
 
   // Recipient phone last-4 verification (when opened via public trackingCode)
   const [isVerifiedRecipient, setIsVerifiedRecipient] = useState(true);
   const [phoneLast4Input, setPhoneLast4Input] = useState("");
-  const [verifiedLast4, setVerifiedLast4] = useState("");
+  const verifiedLast4 = React.useRef("");
+  const verifyingPhone = React.useRef(false);
+  const loadSequence = React.useRef(0);
   const [phoneVerifyError, setPhoneVerifyError] = useState<string | null>(null);
 
   // Proxy pickup modal state
@@ -171,8 +178,11 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
 
   const loadOrder = useCallback(
     async (overrideLast4?: string) => {
+      if (verifyingPhone.current) return;
+      const sequence = ++loadSequence.current;
+      verifyingPhone.current = Boolean(overrideLast4);
       try {
-        const effectiveLast4 = overrideLast4 !== undefined ? overrideLast4 : verifiedLast4;
+        const effectiveLast4 = overrideLast4 ?? verifiedLast4.current;
         const qs =
           effectiveLast4.length === 4 ? `?last4=${encodeURIComponent(effectiveLast4)}` : "";
         const [orderRes, lockerRes] = await Promise.all([
@@ -180,14 +190,22 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
           fetch("/api/lockers", { cache: "no-store" }),
         ]);
         const data = await orderRes.json();
+        if (sequence !== loadSequence.current) return;
+        if (orderRes.status === 429 && overrideLast4) {
+          setPhoneVerifyError(data.error);
+          return;
+        }
         if (!orderRes.ok) {
           setError(data.error || "Không tìm thấy đơn hàng này");
         } else {
+          setError(null);
           setOrder(data.order);
+          if (overrideLast4 && data.isVerifiedRecipient) verifiedLast4.current = overrideLast4;
+          if (!data.order.canChatWithCourier) setChatOpen(false);
           setIsVerifiedRecipient(Boolean(data.isVerifiedRecipient));
           if (data.phoneVerificationFailed) {
             setPhoneVerifyError("4 số cuối SĐT nhận hàng chưa khớp. Vui lòng kiểm tra lại.");
-          } else {
+          } else if (overrideLast4) {
             setPhoneVerifyError(null);
           }
           if (Array.isArray(data.lockers)) {
@@ -200,12 +218,15 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
           setLockers((lJson.lockers ?? []).filter((l: MapLocker) => l.status === "ACTIVE"));
         }
       } catch {
-        setError("Lỗi kết nối máy chủ");
+        if (sequence === loadSequence.current) setError("Lỗi kết nối máy chủ");
       } finally {
-        setLoading(false);
+        if (sequence === loadSequence.current) {
+          verifyingPhone.current = false;
+          setLoading(false);
+        }
       }
     },
-    [params.token, verifiedLast4],
+    [params.token],
   );
 
   useEffect(() => {
@@ -628,53 +649,91 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
                     {/* RECIPIENT PHONE LAST-4 VERIFICATION GATE & OTP PICKUP AREA */}
                     <div data-tour="track-otp-section" className="space-y-4 rounded-xl">
                       {!isVerifiedRecipient && (
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          const digits = phoneLast4Input.replace(/\D/g, "").slice(-4);
-                          if (digits.length !== 4) {
-                            setPhoneVerifyError("Vui lòng nhập đủ 4 chữ số cuối SĐT người nhận.");
-                            return;
-                          }
-                          setVerifiedLast4(digits);
-                          void loadOrder(digits);
-                        }}
-                        className="rounded-xl border border-border bg-background p-4 space-y-3"
-                      >
-                        <div className="space-y-1">
-                          <p className="text-sm font-bold text-foreground flex items-center gap-2">
-                            <ShieldCheck className="h-4 w-4 text-[#B45309]" strokeWidth={1.85} />
-                            Xác nhận người nhận
-                          </p>
-                          <p className="text-xs text-muted-foreground">
-                            Nhập 4 số cuối điện thoại để xem mã mở tủ khi hàng đến, nhờ người lấy hộ
-                            hoặc xác nhận đã nhận hàng.
-                          </p>
-                        </div>
-                        <div className="flex flex-col sm:flex-row gap-2">
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            maxLength={4}
-                            value={phoneLast4Input}
-                            onChange={(e) =>
-                              setPhoneLast4Input(e.target.value.replace(/\D/g, "").slice(0, 4))
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const digits = phoneLast4Input.replace(/\D/g, "").slice(-4);
+                            if (digits.length !== 4) {
+                              setPhoneVerifyError("Vui lòng nhập đủ 4 chữ số cuối SĐT người nhận.");
+                              return;
                             }
-                            aria-label="4 số cuối điện thoại người nhận"
-                            placeholder="4 số cuối điện thoại"
-                            className="min-h-12 min-w-0 sm:flex-1 rounded-lg border border-border bg-white px-3 font-mono text-base font-bold tracking-widest text-foreground focus:border-[#047857] focus:outline-none"
-                          />
-                          <Button type="submit" className="h-11 px-5">
-                            Xác nhận
-                          </Button>
-                        </div>
-                        {phoneVerifyError && (
-                          <p className="text-xs font-semibold text-[#B91C1C]">{phoneVerifyError}</p>
-                        )}
-                      </form>
-                    )}
+                            void loadOrder(digits);
+                          }}
+                          className="rounded-xl border border-border bg-background p-4 space-y-3"
+                        >
+                          <div className="space-y-1">
+                            <p className="text-sm font-bold text-foreground flex items-center gap-2">
+                              <ShieldCheck className="h-4 w-4 text-[#B45309]" strokeWidth={1.85} />
+                              Xác nhận người nhận
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                              Nhập 4 số cuối điện thoại để xem mã mở tủ khi hàng đến, nhờ người lấy
+                              hộ, nhắn với sinh viên hoặc xác nhận đã nhận hàng.
+                            </p>
+                          </div>
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              maxLength={4}
+                              value={phoneLast4Input}
+                              onChange={(e) =>
+                                setPhoneLast4Input(e.target.value.replace(/\D/g, "").slice(0, 4))
+                              }
+                              aria-label="4 số cuối điện thoại người nhận"
+                              placeholder="4 số cuối điện thoại"
+                              className="min-h-12 min-w-0 sm:flex-1 rounded-lg border border-border bg-white px-3 font-mono text-base font-bold tracking-widest text-foreground focus:border-[#047857] focus:outline-none"
+                            />
+                            <Button type="submit" className="h-11 px-5">
+                              Xác nhận
+                            </Button>
+                          </div>
+                          {phoneVerifyError && (
+                            <p className="text-xs font-semibold text-[#B91C1C]">
+                              {phoneVerifyError}
+                            </p>
+                          )}
+                        </form>
+                      )}
 
-                    {/* ACTION AREA BY STATUS */}
+                      {order.canChatWithCourier && order.recipientPickupToken && (
+                        <>
+                          <Button
+                            className="w-full"
+                            variant="outline"
+                            aria-label="Nhắn sinh viên giao hàng"
+                            onClick={() => setChatOpen(true)}
+                          >
+                            <MessageSquare size={18} className="text-brand" />
+                            Nhắn sinh viên giao hàng
+                            {order.unreadChatCount > 0 && (
+                              <span role="status" className="shrink-0 rounded-full bg-brand px-2 py-1 text-xs text-white">
+                                {order.unreadChatCount} tin mới
+                              </span>
+                            )}
+                          </Button>
+                          <ResponsiveSheet
+                            open={chatOpen}
+                            onClose={() => {
+                              setChatOpen(false);
+                              void loadOrder();
+                            }}
+                            title={"Sinh viên · " + order.trackingCode}
+                            subtitle="Trao đổi với người đang phụ trách chặng này."
+                          >
+                            {chatOpen && (
+                              <OrderChatBox
+                                key={order.id}
+                                currentRole="RECIPIENT"
+                                delivery
+                                orderId={order.id}
+                                recipientToken={order.recipientPickupToken}
+                              />
+                            )}
+                          </ResponsiveSheet>
+                        </>
+                      )}
+                      {/* ACTION AREA BY STATUS */}
                     {order.status === "DROPPED_OFF_DEST" &&
                       isVerifiedRecipient &&
                       order.recipientOtp && (
@@ -1426,7 +1485,7 @@ export default function ShipmentDetails({ params }: { params: { token: string } 
         </form>
       </ResponsiveSheet>
 
-      {order && <ReceiverTrackOnboarding ready={!loading && Boolean(order)} />}
+      {order && <ReceiverTrackOnboarding ready={!loading && !chatOpen} />}
 
       {order && (
         <UniWayCopilotDrawer

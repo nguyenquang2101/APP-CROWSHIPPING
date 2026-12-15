@@ -110,6 +110,45 @@
   border: none !important;
 }
 
+.uw-pickup-map path.leaflet-interactive {
+  cursor: help;
+}
+.uw-price-pin {
+  display: grid;
+  place-items: center;
+}
+.uw-price-pin span {
+  position: relative;
+  display: block;
+  margin-bottom: 10px;
+  padding: 5px 9px;
+  border: 2px solid white;
+  border-radius: 14px;
+  background: var(--uw-cta-hover);
+  box-shadow: 0 3px 8px #0b3b2e45;
+  color: white;
+  font: 700 13px/1.25 var(--font-sans), sans-serif;
+  white-space: nowrap;
+}
+.uw-price-pin span::after {
+  content: "";
+  position: absolute;
+  bottom: -5px;
+  left: calc(50% - 5px);
+  width: 10px;
+  height: 10px;
+  transform: rotate(45deg);
+  background: inherit;
+}
+.uw-price-pin.is-cluster span {
+  background: var(--uw-text-primary);
+  border-radius: 999px;
+}
+.uw-price-pin:is(.is-selected, :hover, :focus-visible) span {
+  color: var(--uw-text-primary);
+  background: #bef264;
+  outline: 2px solid var(--uw-cta-hover);
+}
 .leaflet-popup-content-wrapper {
   border-radius: 14px !important;
   border: 1px solid var(--uw-border) !important;
