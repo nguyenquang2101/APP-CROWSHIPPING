@@ -64,24 +64,7 @@ export function StudentOnboardingLayer({
     if (!hydrated || !userId) return;
     if (!progress.welcomed && !progress.completedTours.includes("student-first-trip")) {
       const t = window.setTimeout(() => setWelcomeOpen(true), 350);
-      // Close welcome / victory modals with Escape key
-  useEffect(() => {
-    if (!welcomeOpen && !badgeCelebrationOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (welcomeOpen) {
-        markWelcomed();
-        setWelcomeOpen(false);
-      }
-      if (badgeCelebrationOpen) {
-        setBadgeCelebrationOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [welcomeOpen, badgeCelebrationOpen, markWelcomed]);
-
-  return () => window.clearTimeout(t);
+      return () => window.clearTimeout(t);
     }
   }, [hydrated, userId, progress.welcomed, progress.completedTours]);
 
@@ -302,24 +285,7 @@ export function StudentOnboardingLayer({
 
   // Destroy active tour ONLY when the Student page unmounts cleanly
   useEffect(() => {
-    // Close welcome / victory modals with Escape key
-  useEffect(() => {
-    if (!welcomeOpen && !badgeCelebrationOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (welcomeOpen) {
-        markWelcomed();
-        setWelcomeOpen(false);
-      }
-      if (badgeCelebrationOpen) {
-        setBadgeCelebrationOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [welcomeOpen, badgeCelebrationOpen, markWelcomed]);
-
-  return () => {
+    return () => {
       window.clearTimeout(launchTimer.current);
       driverRef.current?.destroy();
       driverRef.current = null;
@@ -413,24 +379,7 @@ export function StudentOnboardingLayer({
     checklistRef.current = cl;
     cl.show();
 
-    // Close welcome / victory modals with Escape key
-  useEffect(() => {
-    if (!welcomeOpen && !badgeCelebrationOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (welcomeOpen) {
-        markWelcomed();
-        setWelcomeOpen(false);
-      }
-      if (badgeCelebrationOpen) {
-        setBadgeCelebrationOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [welcomeOpen, badgeCelebrationOpen, markWelcomed]);
-
-  return () => {
+    return () => {
       cl.hide();
       checklistRef.current = null;
     };
@@ -514,24 +463,7 @@ export function StudentOnboardingLayer({
       h.show();
     }, 650);
 
-    // Close welcome / victory modals with Escape key
-  useEffect(() => {
-    if (!welcomeOpen && !badgeCelebrationOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (welcomeOpen) {
-        markWelcomed();
-        setWelcomeOpen(false);
-      }
-      if (badgeCelebrationOpen) {
-        setBadgeCelebrationOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [welcomeOpen, badgeCelebrationOpen, markWelcomed]);
-
-  return () => {
+    return () => {
       window.clearTimeout(timer);
       hintsRef.current?.hide();
       hintsRef.current = null;
